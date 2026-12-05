@@ -1,0 +1,243 @@
+{% extends "base.html" %}
+{% block title %}Study Hub — Teman Belajar{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Halo, <span id="greeting-name">{{ username }}</span>!</h1>
+    <p class="page-subtitle">Atur jadwal kosongmu otomatis dari Google Calendar UI atau klik langsung di grid.</p>
+  </div>
+  <a href="/partners" class="btn btn-primary">Cari Partner Belajar</a>
+</div>
+
+<!-- Statistik -->
+<section class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-label">Total Latihan Kuis</div>
+    <div class="stat-value" id="stat-latihan">0</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Rata-Rata Skor</div>
+    <div class="stat-value" id="stat-skor">0%</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Sesi Belajar Aktif</div>
+    <div class="stat-value" id="stat-sesi">0</div>
+  </div>
+</section>
+
+<section class="dashboard-grid">
+  <div class="iso-card">
+    <h2 style="font-size: 1.25rem; margin-bottom: 1rem;">Profil & Jadwal Belajar</h2>
+
+    <form id="form-profile">
+      <div class="form-group">
+        <label class="form-label" for="nama_lengkap">Nama Lengkap</label>
+        <input class="form-input" id="nama_lengkap" type="text" placeholder="Contoh: Budi Santoso" required />
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="mata_kuliah">Mata Kuliah (pisahkan dengan koma)</label>
+        <input class="form-input" id="mata_kuliah" type="text" placeholder="Contoh: DDP1, Kalkulus, Matematika Diskrit" required />
+      </div>
+
+      <!-- Import Google Calendar (.ics) -->
+      <div class="form-group">
+        <label class="form-label">Jadwal Kosong</label>
+        <div class="ics-box">
+          <div>
+            <strong>Import dari Google Calendar (@ui.ac.id)</strong>
+            <small>Ekspor file .ics dari Google Calendar agar slot kosong terisi otomatis.</small>
+          </div>
+          <label class="btn btn-primary" style="padding: 0.45rem 0.9rem; font-size: 0.82rem; cursor: pointer;">
+            Pilih File .ics
+            <input type="file" id="ics-file" accept=".ics" style="display: none;" />
+          </label>
+        </div>
+
+        <!-- Grid Jadwal Interaktif -->
+        <div class="schedule-grid" id="schedule-grid">
+          <div></div>
+          <div class="grid-head">Pagi</div>
+          <div class="grid-head">Siang</div>
+          <div class="grid-head">Sore</div>
+          <div class="grid-head">Malam</div>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="tujuan_belajar">Tujuan Belajar</label>
+          <select class="form-input" id="tujuan_belajar">
+            <option value="Persiapan UTS">Persiapan UTS</option>
+            <option value="Persiapan UAS">Persiapan UAS</option>
+            <option value="Mengerjakan Tugas">Mengerjakan Tugas</option>
+            <option value="Review Materi">Review Materi</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="metode_belajar">Metode Belajar</label>
+          <select class="form-input" id="metode_belajar">
+            <option value="diskusi">Diskusi</option>
+            <option value="latihan soal">Latihan Soal</option>
+            <option value="belajar individu">Belajar Individu</option>
+          </select>
+        </div>
+      </div>
+
+      <button type="submit" class="btn btn-warm" style="margin-top: 0.5rem;">Simpan Profil & Jadwal</button>
+    </form>
+  </div>
+
+  <div class="iso-card">
+    <h2 style="font-size: 1.25rem; margin-bottom: 1rem;">Menu Cepat</h2>
+    <div class="quick-actions">
+      <a href="/partners" class="action-tile">
+        <div>Cari Partner Belajar<span>Lihat skor kecocokan tertinggi</span></div>
+        <span>&rarr;</span>
+      </a>
+      <a href="/quiz" class="action-tile">
+        <div>Latihan Bank Soal<span>Kerjakan kuis & pembahasan AI</span></div>
+        <span>&rarr;</span>
+      </a>
+      <a href="/progress-hub" class="action-tile">
+        <div>Pelacak Progres<span>Pantau kekuatan & kelemahan topik</span></div>
+        <span>&rarr;</span>
+      </a>
+      <a href="/sessions" class="action-tile">
+        <div>Sesi Belajar<span>Kelola undangan belajar bareng</span></div>
+        <span>&rarr;</span>
+      </a>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+  const SESI = ["Pagi", "Siang", "Sore", "Malam"];
+  const selectedSlots = new Set();
+
+  // Bangun Grid Jadwal Interaktif
+  function renderScheduleGrid() {
+    const grid = document.getElementById("schedule-grid");
+    HARI.forEach((hari) => {
+      const label = document.createElement("div");
+      label.className = "grid-day";
+      label.textContent = hari;
+      grid.appendChild(label);
+
+      SESI.forEach((sesi) => {
+        const slotName = `${hari} ${sesi}`;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "slot-btn";
+        btn.dataset.slot = slotName;
+        btn.textContent = "Kosong";
+        btn.addEventListener("click", () => {
+          if (selectedSlots.has(slotName)) {
+            selectedSlots.delete(slotName);
+            btn.classList.remove("selected");
+          } else {
+            selectedSlots.add(slotName);
+            btn.classList.add("selected");
+          }
+        });
+        grid.appendChild(btn);
+      });
+    });
+  }
+
+  function applySelectedSlots(slotArray) {
+    selectedSlots.clear();
+    const lowerSet = new Set(slotArray.map((s) => s.trim().toLowerCase()));
+    document.querySelectorAll(".slot-btn").forEach((btn) => {
+      const name = btn.dataset.slot;
+      if (lowerSet.has(name.toLowerCase())) {
+        selectedSlots.add(name);
+        btn.classList.add("selected");
+      } else {
+        btn.classList.remove("selected");
+      }
+    });
+  }
+
+  // Handle Upload File .ics
+  document.getElementById("ics-file").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+      const res = await fetch("/profile/import-ics", { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal membaca file .ics");
+      applySelectedSlots(data.jadwal_kosong);
+      showToast(data.message);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+    e.target.value = "";
+  });
+
+  // Muat Data Dashboard
+  async function loadDashboard() {
+    renderScheduleGrid();
+
+    try {
+      const profil = await apiRequest("/profile");
+      document.getElementById("greeting-name").textContent = profil.nama_lengkap;
+      document.getElementById("nama_lengkap").value = profil.nama_lengkap || "";
+      document.getElementById("mata_kuliah").value = profil.mata_kuliah || "";
+      if (profil.jadwal_kosong) {
+        applySelectedSlots(profil.jadwal_kosong.split(","));
+      }
+      if (profil.tujuan_belajar) document.getElementById("tujuan_belajar").value = profil.tujuan_belajar;
+      if (profil.metode_belajar) document.getElementById("metode_belajar").value = profil.metode_belajar;
+    } catch {}
+
+    try {
+      const prog = await apiRequest("/progress");
+      document.getElementById("stat-latihan").textContent = prog.total_latihan;
+      document.getElementById("stat-skor").textContent = `${prog.rata_rata_skor}%`;
+    } catch {}
+
+    try {
+      const sess = await apiRequest("/study-sessions");
+      const aktif = (sess.study_sessions || []).filter(
+        (s) => s.status === "terjadwal" || s.status === "diterima"
+      ).length;
+      document.getElementById("stat-sesi").textContent = aktif;
+    } catch {}
+  }
+
+  // Simpan Profil
+  document.getElementById("form-profile").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      nama_lengkap: document.getElementById("nama_lengkap").value.trim(),
+      mata_kuliah: document.getElementById("mata_kuliah").value.trim(),
+      jadwal_kosong: Array.from(selectedSlots),
+      tujuan_belajar: document.getElementById("tujuan_belajar").value,
+      metode_belajar: document.getElementById("metode_belajar").value,
+    };
+
+    try {
+      const res = await apiRequest("/profile", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      document.getElementById("greeting-name").textContent = res.profile.nama_lengkap;
+      showToast("Profil & jadwal berhasil disimpan!");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  loadDashboard();
+</script>
+{% endblock %}

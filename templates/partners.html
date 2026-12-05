@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% block title %}Cari Partner — Teman Belajar{% endblock %}
+
+{% block head %}
+<style>
+  .partners-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 1.25rem;
+  }
+
+  .partner-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .match-badge {
+    display: inline-block;
+    padding: 0.25rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    background: #DCFCE7;
+    color: #166534;
+    border: 1.5px solid #86EFAC;
+  }
+
+  .partner-meta {
+    font-size: 0.86rem;
+    color: var(--ink-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .partner-actions {
+    display: flex;
+    gap: 0.6rem;
+    margin-top: 0.5rem;
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.45);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    padding: 1rem;
+  }
+
+  .modal-backdrop.open { display: flex; }
+
+  .modal-box {
+    width: 100%;
+    max-width: 440px;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Rekomendasi Partner Belajar</h1>
+    <p class="page-subtitle">Diurutkan otomatis berdasarkan kecocokan mata kuliah, jadwal kosong, dan gaya belajarmu.</p>
+  </div>
+  <a href="/dashboard" class="btn btn-ghost">Ubah Jadwal</a>
+</div>
+
+<div id="partners-container" class="partners-grid">
+  <div class="iso-card">Memuat rekomendasi partner...</div>
+</div>
+
+<!-- Modal Ajak Belajar -->
+<div id="invite-modal" class="modal-backdrop">
+  <div class="iso-card modal-box">
+    <h2 style="font-size: 1.2rem; margin-bottom: 0.75rem;">Ajak <span id="modal-partner-name"></span> Belajar</h2>
+    <form id="form-invite">
+      <input type="hidden" id="modal-partner-id" />
+      <div class="form-group">
+        <label class="form-label" for="sesi-matkul">Mata Kuliah</label>
+        <input class="form-input" id="sesi-matkul" type="text" placeholder="Contoh: DDP1" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sesi-jadwal">Jadwal Belajar</label>
+        <input class="form-input" id="sesi-jadwal" type="text" placeholder="Contoh: Rabu Siang" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sesi-topik">Topik / Catatan</label>
+        <input class="form-input" id="sesi-topik" type="text" placeholder="Contoh: Review rekursi & latihan soal" />
+      </div>
+      <div style="display: flex; gap: 0.6rem; justify-content: flex-end; margin-top: 1rem;">
+        <button type="button" class="btn btn-ghost" onclick="closeInviteModal()">Batal</button>
+        <button type="submit" class="btn btn-primary">Kirim Undangan</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  async function loadPartners() {
+    const container = document.getElementById("partners-container");
+    try {
+      const data = await apiRequest("/recommendations");
+      const list = data.recommendations || data.matches || [];
+
+      if (!list.length) {
+        container.innerHTML = `
+          <div class="iso-card">
+            <strong>Belum ada rekomendasi partner.</strong>
+            <p style="color: var(--ink-secondary); margin-top: 0.4rem;">
+              Pastikan kamu sudah melengkapi profil & jadwal kosong di halaman Study Hub.
+            </p>
+          </div>`;
+        return;
+      }
+
+      container.innerHTML = list.map((p) => {
+        const nama = p.nama_lengkap || p.username || "Mahasiswa";
+        const skor = Math.round(p.skor_kecocokan ?? p.score ?? 0);
+        const uid = p.user_id ?? p.id;
+        return `
+          <div class="iso-card partner-card">
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.5rem; margin-bottom:0.75rem;">
+                <div>
+                  <h3 style="font-size:1.1rem;">${nama}</h3>
+                  <small style="color:var(--ink-secondary);">@${p.username || ""}</small>
+                </div>
+                <span class="match-badge">${skor}% Cocok</span>
+              </div>
+              <div class="partner-meta">
+                <div><strong>Mata Kuliah:</strong> ${p.mata_kuliah || "-"}</div>
+                <div><strong>Jadwal Kosong:</strong> ${p.jadwal_kosong || "-"}</div>
+                <div><strong>Tujuan:</strong> ${p.tujuan_belajar || "-"}</div>
+                <div><strong>Metode:</strong> ${p.metode_belajar || "-"}</div>
+              </div>
+            </div>
+            <div class="partner-actions">
+              <button class="btn btn-primary" style="flex:1;" onclick="openInviteModal(${uid}, '${nama.replace(/'/g, "\\'")}')">
+                Ajak Belajar
+              </button>
+              <a href="/chat" class="btn btn-ghost">Chat</a>
+            </div>
+          </div>
+        `;
+      }).join("");
+    } catch (err) {
+      container.innerHTML = `<div class="iso-card"><strong style="color:var(--accent-warm);">${err.message}</strong></div>`;
+    }
+  }
+
+  function openInviteModal(partnerId, partnerName) {
+    document.getElementById("modal-partner-id").value = partnerId;
+    document.getElementById("modal-partner-name").textContent = partnerName;
+    document.getElementById("invite-modal").classList.add("open");
+  }
+
+  function closeInviteModal() {
+    document.getElementById("invite-modal").classList.remove("open");
+  }
+
+  document.getElementById("form-invite").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      partner_id: Number(document.getElementById("modal-partner-id").value),
+      mata_kuliah: document.getElementById("sesi-matkul").value.trim(),
+      jadwal: document.getElementById("sesi-jadwal").value.trim(),
+      topik: document.getElementById("sesi-topik").value.trim(),
+    };
+
+    try {
+      await apiRequest("/study-sessions", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      showToast("Undangan sesi belajar berhasil dikirim!");
+      closeInviteModal();
+      e.target.reset();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  loadPartners();
+</script>
+{% endblock %}

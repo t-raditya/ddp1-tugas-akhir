@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Pelacak Progres — Teman Belajar{% endblock %}
+
+{% block head %}
+<style>
+  .progress-hero {
+    background: linear-gradient(135deg, #1D4ED8 0%, #7C3AED 50%, #DC2626 100%);
+    color: #fff;
+    border-radius: 16px;
+    padding: 1.5rem 1.75rem;
+    margin-bottom: 1.5rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .stat-value {
+    font-size: 1.9rem;
+    font-weight: 800;
+    background: linear-gradient(135deg, #1D4ED8, #DC2626);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .stat-label {
+    font-size: 0.85rem;
+    color: var(--ink-secondary);
+    font-weight: 600;
+  }
+
+  .history-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+
+  .history-table th,
+  .history-table td {
+    text-align: left;
+    padding: 0.75rem 0.9rem;
+    border-bottom: 1.5px solid var(--border-color);
+  }
+
+  .history-table th {
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    color: var(--ink-secondary);
+  }
+
+  .score-bar-bg {
+    width: 100%;
+    max-width: 140px;
+    height: 8px;
+    background: #E2E8F0;
+    border-radius: 999px;
+    overflow: hidden;
+  }
+
+  .score-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #2563EB, #DC2626);
+    border-radius: 999px;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="progress-hero">
+  <div>
+    <h1 style="font-size: 1.6rem; margin-bottom: 0.25rem;">Pelacak Progres Belajar</h1>
+    <p style="opacity: 0.9; font-size: 0.92rem;">Pantau perkembangan nilai kuis dan riwayat latihanmu di setiap mata kuliah.</p>
+  </div>
+  <a href="/quiz" class="btn" style="background: #fff; color: #1D4ED8; font-weight: 700;">
+    + Kerjakan Kuis Baru
+  </a>
+</div>
+
+<div class="stats-grid">
+  <div class="iso-card">
+    <div class="stat-label">Total Kuis Selesai</div>
+    <div class="stat-value" id="stat-total">0</div>
+  </div>
+  <div class="iso-card">
+    <div class="stat-label">Rata-Rata Skor</div>
+    <div class="stat-value" id="stat-avg">0</div>
+  </div>
+  <div class="iso-card">
+    <div class="stat-label">Skor Tertinggi</div>
+    <div class="stat-value" id="stat-max">0</div>
+  </div>
+</div>
+
+<div class="iso-card">
+  <h2 style="font-size: 1.1rem; margin-bottom: 0.9rem;">Riwayat Penyelesaian</h2>
+  <div id="history-container">Memuat riwayat progres...</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  async function loadProgress() {
+    const container = document.getElementById("history-container");
+    try {
+      const data = await apiRequest("/progress");
+      const list = data.progress || data.history || (Array.isArray(data) ? data : []);
+
+      if (!list.length) {
+        container.innerHTML = `
+          <p style="color: var(--ink-secondary);">
+            Belum ada riwayat kuis. Yuk mulai latihan pertama di menu <strong>Bank Soal</strong>!
+          </p>`;
+        return;
+      }
+
+      const scores = list.map((item) => Number(item.skor ?? item.score ?? 0));
+      const avg = (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1);
+      const max = Math.max(...scores);
+
+      document.getElementById("stat-total").textContent = list.length;
+      document.getElementById("stat-avg").textContent = avg;
+      document.getElementById("stat-max").textContent = max;
+
+      container.innerHTML = `
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th>Mata Kuliah</th>
+              <th>Skor</th>
+              <th>Capaian</th>
+              <th>Tanggal</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.map((item) => {
+              const s = Math.min(100, Math.max(0, Number(item.skor ?? item.score ?? 0)));
+              const tgl = (item.tanggal || item.created_at || "-").slice(0, 16);
+              return `
+                <tr>
+                  <td><strong>${item.mata_kuliah || "Umum"}</strong></td>
+                  <td><strong>${s}</strong></td>
+                  <td>
+                    <div class="score-bar-bg">
+                      <div class="score-bar-fill" style="width: ${s}%;"></div>
+                    </div>
+                  </td>
+                  <td style="color: var(--ink-secondary);">${tgl}</td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      `;
+    } catch (err) {
+      container.innerHTML = `<strong style="color: var(--accent-warm);">${err.message}</strong>`;
+    }
+  }
+
+  loadProgress();
+</script>
+{% endblock %}

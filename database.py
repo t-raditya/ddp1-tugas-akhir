@@ -104,6 +104,18 @@ def init_db():
         )
     """)
 
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sender_id INTEGER NOT NULL,
+            receiver_id INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (sender_id) REFERENCES users (id),
+            FOREIGN KEY (receiver_id) REFERENCES users (id)
+        )
+    """)
+
     conn.commit()
     conn.close()
 
@@ -470,3 +482,50 @@ def update_study_session_status(session_id, user_id, status_baru):
     conn.commit()
     conn.close()
     return True, "Status sesi berhasil diperbarui."
+
+def get_all_other_users(current_user_id):
+    """Mengambil daftar semua user lain untuk dipilih di menu chat."""
+    conn = get_connection()
+    rows = conn.execute(
+        """
+        SELECT u.id, u.username, COALESCE(p.nama_lengkap, u.username) AS nama_lengkap
+        FROM users u
+        LEFT JOIN profiles p ON u.id = p.user_id
+        WHERE u.id != ?
+        ORDER BY nama_lengkap ASC
+        """,
+        (current_user_id,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def send_message(sender_id, receiver_id, content):
+    """Menyimpan pesan private baru ke database."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO messages (sender_id, receiver_id, content) VALUES (?, ?, ?)",
+        (sender_id, receiver_id, content.strip()),
+    )
+    conn.commit()
+    msg_id = cursor.lastrowid
+    conn.close()
+    return msg_id
+
+
+def get_conversation(user1_id, user2_id):
+    """Mengambil riwayat chat private antara 2 user."""
+    conn = get_connection()
+    rows = conn.execute(
+        """
+        SELECT id, sender_id, receiver_id, content, created_at
+        FROM messages
+        WHERE (sender_id = ? AND receiver_id = ?)
+           OR (sender_id = ? AND receiver_id = ?)
+        ORDER BY created_at ASC, id ASC
+        """,
+        (user1_id, user2_id, user2_id, user1_id),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]

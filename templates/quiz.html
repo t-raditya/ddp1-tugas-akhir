@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% block title %}Bank Soal — Teman Belajar{% endblock %}
+
+{% block head %}
+<style>
+  .filter-bar {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-bottom: 1.25rem;
+  }
+
+  .quiz-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1.1rem;
+  }
+
+  .option-label {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.65rem 0.9rem;
+    margin-top: 0.45rem;
+    border-radius: 10px;
+    border: 1.5px solid var(--border-color);
+    background: #FFFEFC;
+    cursor: pointer;
+    font-size: 0.92rem;
+  }
+
+  .option-label:hover { border-color: var(--accent-primary); }
+
+  .result-banner {
+    display: none;
+    margin-bottom: 1.25rem;
+    padding: 1.25rem;
+    border-radius: 14px;
+    background: linear-gradient(135deg, #2563EB, #DC2626);
+    color: #fff;
+  }
+
+  .result-banner.show { display: block; }
+  .result-banner.show { display: block; }
+
+  .ai-box {
+    display: none;
+    margin-top: 0.85rem;
+    padding: 0.9rem 1rem;
+    border-radius: 10px;
+    background: #EFF6FF;
+    border: 1.5px solid #BFDBFE;
+    font-size: 0.88rem;
+    line-height: 1.55;
+    white-space: pre-wrap;
+  }
+  .ai-box.show { display: block; }
+</style>
+  
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Bank Soal & Latihan</h1>
+    <p class="page-subtitle">Uji pemahamanmu per mata kuliah dan simpan skornya otomatis ke pelacak progres.</p>
+  </div>
+  <a href="/progress-hub" class="btn btn-ghost">Lihat Progres</a>
+</div>
+
+<div id="result-banner" class="result-banner">
+  <h2 id="result-score" style="font-size: 1.4rem; margin-bottom: 0.25rem;"></h2>
+  <p id="result-detail" style="opacity: 0.92; font-size: 0.92rem;"></p>
+</div>
+
+<div class="filter-bar">
+  <select id="filter-matkul" class="form-input" style="max-width: 260px;">
+    <option value="">Semua Mata Kuliah</option>
+    <option value="DDP1">Dasar-Dasar Pemrograman (DDP1)</option>
+    <option value="Kalkulus">Kalkulus</option>
+    <option value="Matematika Diskret">Matematika Diskret</option>
+    <option value="Pengantar Sistem Digital">Pengantar Sistem Digital</option>
+    <option value="Manajemen Bisnis">Manajemen Bisnis</option>
+    <option value="Komunikasi Bisnis">Komunikasi Bisnis</option>
+  </select>
+  <button class="btn btn-primary" onclick="loadQuestions()">Muat Soal</button>
+</div>
+
+<form id="quiz-form">
+  <div id="quiz-container" class="quiz-list">
+    <div class="iso-card">Memuat soal latihan...</div>
+  </div>
+  <div id="submit-wrap" style="display: none; margin-top: 1.25rem; text-align: right;">
+    <button type="submit" class="btn btn-primary" style="padding: 0.75rem 1.5rem;">
+      Kumpulkan Jawaban
+    </button>
+  </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  let currentQuestions = [];
+
+  async function loadQuestions() {
+    const container = document.getElementById("quiz-container");
+    const submitWrap = document.getElementById("submit-wrap");
+    const matkul = document.getElementById("filter-matkul").value;
+    document.getElementById("result-banner").classList.remove("show");
+
+    try {
+      const url = matkul ? `/questions?mata_kuliah=${encodeURIComponent(matkul)}` : "/questions";
+      const data = await apiRequest(url);
+      currentQuestions = data.questions || data || [];
+
+      if (!currentQuestions.length) {
+        container.innerHTML = `<div class="iso-card"><strong>Belum ada soal untuk filter ini.</strong></div>`;
+        submitWrap.style.display = "none";
+        return;
+      }
+
+      container.innerHTML = currentQuestions.map((q, idx) => {
+        const opts = q.pilihan || q.options || ["A", "B", "C", "D"];
+        const opsiHtml = Array.isArray(opts)
+          ? opts.map((opt) => `
+              <label class="option-label">
+                <input type="radio" name="q_${q.id}" value="${opt}" required />
+                <span>${opt}</span>
+              </label>
+            `).join("")
+          : Object.entries(opts).map(([k, v]) => `
+              <label class="option-label">
+                <input type="radio" name="q_${q.id}" value="${k}" required />
+                <span><strong>${k}.</strong> ${v}</span>
+              </label>
+            `).join("");
+
+        return `
+          <div class="iso-card">
+            <div style="font-size: 0.78rem; font-weight: 700; color: var(--accent-primary); margin-bottom: 0.35rem;">
+              Soal ${idx + 1} • ${q.mata_kuliah || "Umum"}
+            </div>
+            <p style="font-weight: 600; margin-bottom: 0.6rem;">${q.pertanyaan || q.question}</p>
+            <div>${opsiHtml}</div>
+          </div>
+        `;
+      }).join("");
+
+      submitWrap.style.display = "block";
+    } catch (err) {
+      container.innerHTML = `<div class="iso-card"><strong style="color:var(--accent-warm);">${err.message}</strong></div>`;
+      submitWrap.style.display = "none";
+    }
+  }
+
+  document.getElementById("quiz-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const answers = {};
+    currentQuestions.forEach((q) => {
+      const selected = document.querySelector(`input[name="q_${q.id}"]:checked`);
+      if (selected) answers[q.id] = selected.value;
+    });
+
+    try {
+      const res = await apiRequest("/quiz/submit", {
+        method: "POST",
+        body: JSON.stringify({
+          mata_kuliah: document.getElementById("filter-matkul").value || "Campuran",
+          answers,
+        }),
+      });
+
+      const skor = res.skor ?? res.score ?? 0;
+      document.getElementById("result-score").textContent = `Skor Kamu: ${skor}`;
+      document.getElementById("result-detail").textContent =
+        res.message || "Jawaban berhasil dinilai dan dicatat ke progres belajar.";
+      document.getElementById("result-banner").classList.add("show");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      showToast("Kuis selesai dinilai!");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  loadQuestions();
+</script>
+{% endblock %}

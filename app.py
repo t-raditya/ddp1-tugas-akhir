@@ -1,6 +1,9 @@
 import os
 import re
+import urllib.request
+import urllib.error
 import secrets
+from datetime import datetime, timedelta
 from flask import Flask, jsonify, request, session
 
 import database as db
@@ -28,10 +31,19 @@ def _current_user_id():
         return uid
     return None
 
+def _wants_html():
+    """Mengecek apakah client adalah browser yang meminta halaman HTML."""
+    best = request.accept_mimetypes.best_match(["application/json", "text/html"])
+    return best == "text/html" and request.accept_mimetypes[best] > request.accept_mimetypes["application/json"]
 
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 @app.route("/")
 def home():
     uid = _current_user_id()
+    if _wants_html():
+        if uid:
+            return redirect(url_for("dashboard_page"))
+        return render_template("index.html")
     if uid:
         return jsonify({
             "status": "logged_in",
@@ -42,6 +54,194 @@ def home():
         "status": "guest",
         "message": "Selamat datang di API Teman Belajar. Silakan /register atau /login.",
     })
+
+@app.route("/dashboard")
+def dashboard_page():
+    uid = _current_user_id()
+    if not uid:
+        return redirect(url_for("home"))
+    return render_template(
+        "dashboard.html",
+        active_page="dashboard",
+        username=session.get("username"),
+    )
+@app.route("/chat")
+def chat_page():
+    uid = _current_user_id()
+    if not uid:
+        return redirect(url_for("home"))
+    return render_template(
+        "chat.html",
+        active_page="chat",
+        current_user_id=uid,
+        username=session.get("username"),
+    )
+
+@app.route("/partners")
+def partners_page():
+    uid = _current_user_id()
+    if not uid:
+        return redirect(url_for("home"))
+    return render_template(
+        "partners.html",
+        active_page="partners",
+        username=session.get("username"),
+    )
+
+
+@app.route("/sessions")
+def sessions_page():
+    uid = _current_user_id()
+    if not uid:
+        return redirect(url_for("home"))
+    return render_template(
+        "sessions.html",
+        active_page="sessions",
+        username=session.get("username"),
+    )
+
+@app.route("/quiz")
+def quiz_page():
+    uid = _current_user_id()
+    if not uid:
+        return redirect(url_for("home"))
+    return render_template(
+        "quiz.html",
+        active_page="quiz",
+        username=session.get("username"),
+    )
+
+@app.route("/api/quiz/explain", methods=["POST"])
+def api_quiz_explain():
+    if not _current_user_id():
+        return jsonify({"error": "Harap login terlebih dahulu."}), 401
+
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        return jsonify({"error": "GEMINI_API_KEY belum diatur di terminal."}), 500
+
+    data = request.get_json(silent=True) or {}
+    pertanyaan = data.get("pertanyaan", "")
+    jawaban_user = data.get("jawaban_user", "")
+    mata_kuliah = data.get("mata_kuliah", "Umum")
+
+    prompt = (
+        f"Kamu adalah tutor mahasiswa yang ramah untuk mata kuliah {mata_kuliah}.\n"
+        f"Soal: {pertanyaan}\n"
+        f"Jawaban mahasiswa: {jawaban_user}\n\n"
+        "Jelaskan apakah jawaban tersebut tepat atau kurang tepat, berikan jawaban yang benar, "
+        "dan jelaskan konsepnya secara singkat, runtut, dan mudah dipahami dalam bahasa Indonesia."
+    )
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}]
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+            explanation = result["candidates"][0]["content"]["parts"][0]["text"]
+            return jsonify({"explanation": explanation}), 200
+    except urllib.error.HTTPError as e:
+        return jsonify({"error": f"Gagal menghubungi AI (HTTP {e.code})."}), 502
+    except Exception as e:
+        return jsonify({"error": f"Terjadi kesalahan: {str(e)}"}), 500
+
+
+@app.route("/progress-hub")
+def progress_page():
+    uid = _current_user_id()
+    if not uid:
+        return redirect(url_for("home"))
+    return render_template(
+        "progress.html",
+        active_page="progress",
+        username=session.get("username"),
+    )
+
+@app.route("/api/chat/users", methods=["GET"])
+def api_chat_users():
+    uid = _current_user_id()
+    if not uid:
+        return jsonify({"error": "Harap login terlebih dahulu."}), 401
+    return jsonify({"users": db.get_all_other_users(uid)}), 200
+
+
+@app.route("/api/messages/<int:partner_id>", methods=["GET", "POST"])
+def api_messages(partner_id):
+    uid = _current_user_id()
+    if not uid:
+        return jsonify({"error": "Harap login terlebih dahulu."}), 401
+
+    if request.method == "GET":
+        msgs = db.get_conversation(uid, partner_id)
+        return jsonify({"messages": msgs, "current_user_id": uid}), 200
+
+    data = request.get_json(silent=True) or {}
+    content = (data.get("content") or "").strip()
+    if not content:
+        return jsonify({"error": "Pesan tidak boleh kosong."}), 400
+
+    db.send_message(uid, partner_id, content)
+    return jsonify({"message": "Terkirim"}), 201
+
+@app.route("/profile/import-ics", methods=["POST"])
+def import_ics_schedule():
+    """Membaca file .ics dari Google Calendar dan menghitung slot jadwal kosong."""
+    if not _current_user_id():
+        return jsonify({"error": "Harap login terlebih dahulu."}), 401
+
+    file = request.files.get("file")
+    if not file or not file.filename.lower().endswith(".ics"):
+        return jsonify({"error": "Harap unggah file kalender berformat .ics"}), 400
+
+    content = file.read().decode("utf-8", errors="ignore")
+    hari_list = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"]
+    sesi_list = ["Pagi", "Siang", "Sore", "Malam"]
+    semua_slot = [f"{h} {s}" for h in hari_list for s in sesi_list]
+    slot_sibuk = set()
+
+    for match in re.finditer(r"DTSTART[^:]*:(\d{8})T(\d{6})(Z?)", content):
+        tgl_str, jam_str, is_utc = match.groups()
+        try:
+            dt = datetime.strptime(tgl_str + jam_str, "%Y%m%d%H%M%S")
+            if is_utc:
+                dt += timedelta(hours=7)  # Konversi UTC ke WIB
+        except ValueError:
+            continue
+
+        if dt.weekday() >= 6:  # Abaikan hari Minggu
+            continue
+
+        hari = hari_list[dt.weekday()]
+        jam = dt.hour
+        if 7 <= jam < 12:
+            sesi = "Pagi"
+        elif 12 <= jam < 15:
+            sesi = "Siang"
+        elif 15 <= jam < 18:
+            sesi = "Sore"
+        elif 18 <= jam < 22:
+            sesi = "Malam"
+        else:
+            continue
+
+        slot_sibuk.add(f"{hari} {sesi}")
+
+    jadwal_kosong = [slot for slot in semua_slot if slot not in slot_sibuk]
+    return jsonify({
+        "message": f"Berhasil membaca kalender! Ditemukan {len(slot_sibuk)} slot sibuk.",
+        "jadwal_kosong": jadwal_kosong,
+    }), 200
+
 
 
 @app.route("/register", methods=["POST"])

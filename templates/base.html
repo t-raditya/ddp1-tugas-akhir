@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}Teman Belajar — Cozy Study Hub{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="{{ '/dashboard' if session.get('user_id') else '/' }}" class="brand">
+        <span class="brand-cube">TB</span>
+        <span>Teman Belajar</span>
+      </a>
+
+      {% if session.get('user_id') %}
+      <div class="nav-links">
+        <a href="/dashboard" class="nav-link {% if active_page == 'dashboard' %}active{% endif %}">Hub</a>
+        <a href="/partners" class="nav-link {% if active_page == 'partners' %}active{% endif %}">Cari Partner</a>
+        <a href="/quiz" class="nav-link {% if active_page == 'quiz' %}active{% endif %}">Bank Soal</a>
+        <a href="/progress-hub" class="nav-link {% if active_page == 'progress' %}active{% endif %}">Progres</a>
+        <a href="/sessions" class="nav-link {% if active_page == 'sessions' %}active{% endif %}">Sesi Belajar</a>
+        <a href="/chat" class="nav-link {% if active_page == 'chat' %}active{% endif %}">Chat & Call</a>
+        <button onclick="handleLogout()" class="btn btn-ghost" style="padding: 0.45rem 0.85rem; font-size: 0.85rem;">Keluar</button>
+      </div>
+      {% endif %}
+    </div>
+  </nav>
+
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+
+  <div id="toast-container"></div>
+
+  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

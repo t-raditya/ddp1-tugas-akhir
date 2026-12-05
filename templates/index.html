@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Masuk — Teman Belajar{% endblock %}
+
+{% block content %}
+<section class="hero-grid">
+  <div>
+    <span class="hero-badge">Cozy Isometric Study Hub</span>
+    <h1 class="hero-title">Belajar bareng jadi lebih terarah, nggak sendirian lagi.</h1>
+    <p class="hero-desc">
+      Temukan partner belajar yang jadwal dan mata kuliahnya cocok, latihan dari bank soal terkurasi, dan pantau perkembangan nilaimu di satu tempat.
+    </p>
+
+    <div class="feature-pills">
+      <div class="pill-card">
+        <strong>Smart Matching</strong>
+        <span>Skor kecocokan otomatis dari matkul & jadwal.</span>
+      </div>
+      <div class="pill-card">
+        <strong>Bank Soal + AI</strong>
+        <span>Latihan per topik lengkap dengan pembahasan.</span>
+      </div>
+      <div class="pill-card">
+        <strong>Pelacak Progres</strong>
+        <span>Pantau kekuatan & topik yang perlu diulang.</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="iso-card">
+    <div class="auth-tabs">
+      <button type="button" class="auth-tab active" id="tab-login" onclick="switchAuthTab('login')">Masuk</button>
+      <button type="button" class="auth-tab" id="tab-register" onclick="switchAuthTab('register')">Daftar</button>
+    </div>
+
+    <!-- Form Login -->
+    <form id="form-login">
+      <div class="form-group">
+        <label class="form-label" for="login-username">Username</label>
+        <input class="form-input" id="login-username" name="username" type="text" placeholder="contoh: budi123" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="login-password">Password</label>
+        <input class="form-input" id="login-password" name="password" type="password" placeholder="Masukkan password" required />
+      </div>
+      <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 0.5rem;">Masuk ke Study Hub</button>
+    </form>
+
+    <!-- Form Register -->
+    <form id="form-register" style="display: none;">
+      <div class="form-group">
+        <label class="form-label" for="reg-username">Username</label>
+        <input class="form-input" id="reg-username" name="username" type="text" placeholder="Minimal 3 karakter" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="reg-email">Email Kampus / Pribadi</label>
+        <input class="form-input" id="reg-email" name="email" type="email" placeholder="nama@mail.ac.id" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="reg-password">Password</label>
+        <input class="form-input" id="reg-password" name="password" type="password" placeholder="Minimal 6 karakter" required />
+      </div>
+      <button type="submit" class="btn btn-warm" style="width: 100%; margin-top: 0.5rem;">Buat Akun Baru</button>
+    </form>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function switchAuthTab(mode) {
+    const isLogin = mode === "login";
+    document.getElementById("form-login").style.display = isLogin ? "block" : "none";
+    document.getElementById("form-register").style.display = isLogin ? "none" : "block";
+    document.getElementById("tab-login").classList.toggle("active", isLogin);
+    document.getElementById("tab-register").classList.toggle("active", !isLogin);
+  }
+
+  document.getElementById("form-login").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      username: document.getElementById("login-username").value.trim(),
+      password: document.getElementById("login-password").value,
+    };
+    try {
+      await apiRequest("/login", { method: "POST", body: JSON.stringify(payload) });
+      showToast("Login berhasil! Membuka Study Hub...");
+      setTimeout(() => (window.location.href = "/dashboard"), 500);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  document.getElementById("form-register").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      username: document.getElementById("reg-username").value.trim(),
+      email: document.getElementById("reg-email").value.trim(),
+      password: document.getElementById("reg-password").value,
+    };
+    try {
+      await apiRequest("/register", { method: "POST", body: JSON.stringify(payload) });
+      showToast("Akun berhasil dibuat! Silakan login.");
+      switchAuthTab("login");
+      document.getElementById("login-username").value = payload.username;
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+</script>
+{% endblock %}
