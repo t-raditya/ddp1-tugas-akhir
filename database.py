@@ -1,13 +1,35 @@
+import hashlib
+import hmac
+import secrets
 import sqlite3
-from werkzeug.security import generate_password_hash, check_password_hash
+
+try:
+    from werkzeug.security import check_password_hash, generate_password_hash
+except ImportError:  # Fallback stdlib jika werkzeug belum terpasang
+    def generate_password_hash(password):
+        salt = secrets.token_hex(16)
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 600_000)
+        return f"pbkdf2:sha256:600000${salt}${dk.hex()}"
+
+    def check_password_hash(pwhash, password):
+        try:
+            method, salt, expected = pwhash.split("$", 2)
+            iters = int(method.split(":")[2])
+        except ValueError:
+            return False
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), iters)
+        return hmac.compare_digest(dk.hex(), expected)
+
 
 DB_NAME = "teman_belajar.db"
+VALID_STATUS = {"terjadwal", "diterima", "ditolak", "selesai", "dibatalkan"}
 
 
 def get_connection():
-    """Membuka koneksi ke database SQLite dengan hasil berbentuk dictionary-like."""
+    """Membuka koneksi ke database SQLite."""
     conn = sqlite3.connect(DB_NAME)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
@@ -16,7 +38,6 @@ def init_db():
     conn = get_connection()
     cursor = conn.cursor()
 
-    # 1. Tabel Akun (Registrasi & Login)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -26,7 +47,6 @@ def init_db():
         )
     """)
 
-    # 2. Tabel Profil Mahasiswa, Mata Kuliah, & Jadwal Kosong
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS profiles (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -36,11 +56,10 @@ def init_db():
             jadwal_kosong TEXT DEFAULT '',
             tujuan_belajar TEXT DEFAULT '',
             metode_belajar TEXT DEFAULT '',
-            FOREIGN KEY (user_id) REFERENCES users (id)
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
         )
     """)
 
-    # 3. Tabel Bank Soal (untuk fitur Centralized Question Bank)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS questions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,7 +76,6 @@ def init_db():
         )
     """)
 
-    # 4. Tabel Riwayat Kuis (untuk fitur Learning Progress Tracker)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS quiz_results (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -68,11 +86,10 @@ def init_db():
             jumlah_benar INTEGER NOT NULL,
             total_soal INTEGER NOT NULL,
             tanggal TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (user_id) REFERENCES users (id)
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
         )
     """)
 
-    # 5. Tabel Sesi Belajar Bersama (untuk fitur Study Session)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS study_sessions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -82,8 +99,8 @@ def init_db():
             topik TEXT NOT NULL,
             waktu_belajar TEXT NOT NULL,
             status TEXT DEFAULT 'terjadwal',
-            FOREIGN KEY (creator_id) REFERENCES users (id),
-            FOREIGN KEY (partner_id) REFERENCES users (id)
+            FOREIGN KEY (creator_id) REFERENCES users (id) ON DELETE CASCADE,
+            FOREIGN KEY (partner_id) REFERENCES users (id) ON DELETE CASCADE
         )
     """)
 
@@ -91,19 +108,34 @@ def init_db():
     conn.close()
 
 
+def to_csv(value):
+    """Mengubah list atau teks koma menjadi string dipisah koma yang rapi."""
+    if not value:
+        return ""
+    items = value if isinstance(value, (list, tuple, set)) else str(value).split(",")
+    hasil = []
+    sudah = set()
+    for item in items:
+        teks = str(item).strip()
+        if teks and teks.lower() not in sudah:
+            sudah.add(teks.lower())
+            hasil.append(teks)
+    return ",".join(hasil)
+
+
 # ==========================================
-# FUNGSI SISTEM AKUN (REGISTRASI & LOGIN)
+# AKUN (REGISTRASI & LOGIN)
 # ==========================================
 
 def register_user(username, email, password):
     """Mendaftarkan akun baru. Mengembalikan True jika sukses, False jika duplikat."""
+    if not username or not email or not password:
+        return False
     conn = get_connection()
-    cursor = conn.cursor()
-    hashed_pw = generate_password_hash(password)
     try:
-        cursor.execute(
+        conn.execute(
             "INSERT INTO users (username, email, password) VALUES (?, ?, ?)",
-            (username, email, hashed_pw)
+            (username.strip(), email.strip().lower(), generate_password_hash(password)),
         )
         conn.commit()
         return True
@@ -114,37 +146,40 @@ def register_user(username, email, password):
 
 
 def login_user(username, password):
-    """Verifikasi login. Mengembalikan dict data user jika valid, None jika gagal."""
+    """Verifikasi login. Mengembalikan dict user (tanpa password) jika valid."""
+    if not username or not password:
+        return None
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE username = ?", (username,))
-    user = cursor.fetchone()
+    user = conn.execute(
+        "SELECT id, username, email, password FROM users WHERE username = ?",
+        (username.strip(),),
+    ).fetchone()
     conn.close()
 
     if user and check_password_hash(user["password"], password):
-        return dict(user)
+        return {"id": user["id"], "username": user["username"], "email": user["email"]}
     return None
 
 
 def get_user_by_id(user_id):
     """Mengambil data akun berdasarkan ID."""
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT id, username, email FROM users WHERE id = ?", (user_id,))
-    user = cursor.fetchone()
+    user = conn.execute(
+        "SELECT id, username, email FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
     conn.close()
     return dict(user) if user else None
 
 
 # ==========================================
-# FUNGSI PROFIL, MATA KULIAH, & JADWAL
+# PROFIL, MATA KULIAH, & JADWAL
 # ==========================================
 
 def save_or_update_profile(user_id, nama_lengkap, mata_kuliah, jadwal_kosong, tujuan_belajar, metode_belajar):
     """Menyimpan profil baru atau memperbarui profil yang sudah ada."""
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
+    conn.execute(
+        """
         INSERT INTO profiles (user_id, nama_lengkap, mata_kuliah, jadwal_kosong, tujuan_belajar, metode_belajar)
         VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
@@ -153,7 +188,16 @@ def save_or_update_profile(user_id, nama_lengkap, mata_kuliah, jadwal_kosong, tu
             jadwal_kosong = excluded.jadwal_kosong,
             tujuan_belajar = excluded.tujuan_belajar,
             metode_belajar = excluded.metode_belajar
-    """, (user_id, nama_lengkap, mata_kuliah, jadwal_kosong, tujuan_belajar, metode_belajar))
+        """,
+        (
+            user_id,
+            nama_lengkap.strip(),
+            to_csv(mata_kuliah),
+            to_csv(jadwal_kosong),
+            (tujuan_belajar or "").strip(),
+            (metode_belajar or "").strip(),
+        ),
+    )
     conn.commit()
     conn.close()
 
@@ -161,66 +205,73 @@ def save_or_update_profile(user_id, nama_lengkap, mata_kuliah, jadwal_kosong, tu
 def get_profile(user_id):
     """Mengambil profil satu mahasiswa berdasarkan user_id."""
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM profiles WHERE user_id = ?", (user_id,))
-    profile = cursor.fetchone()
+    row = conn.execute("SELECT * FROM profiles WHERE user_id = ?", (user_id,)).fetchone()
     conn.close()
-    return dict(profile) if profile else None
+    return dict(row) if row else None
 
 
 def get_all_profiles(exclude_user_id=None):
-    """
-    Mengambil semua profil mahasiswa untuk dipakai algoritma matching (Tugas B).
-    Jika exclude_user_id diisi, profil user tersebut tidak ikut ditampilkan.
-    """
+    """Mengambil semua profil mahasiswa untuk algoritma matching."""
     conn = get_connection()
-    cursor = conn.cursor()
     if exclude_user_id is not None:
-        cursor.execute("SELECT * FROM profiles WHERE user_id != ?", (exclude_user_id,))
+        rows = conn.execute("SELECT * FROM profiles WHERE user_id != ?", (exclude_user_id,)).fetchall()
     else:
-        cursor.execute("SELECT * FROM profiles")
-    rows = cursor.fetchall()
+        rows = conn.execute("SELECT * FROM profiles").fetchall()
     conn.close()
     return [dict(row) for row in rows]
 
 
 # ==========================================
-# FUNGSI BANK SOAL & LEARNING PROGRESS (SIAP UNTUK TUGAS C)
+# BANK SOAL & PENILAIAN OTOMATIS
 # ==========================================
 
 def add_question(mata_kuliah, topik, tingkat_kesulitan, pertanyaan, opsi_a, opsi_b, opsi_c, opsi_d, jawaban_benar, pembahasan):
     """Menambahkan satu soal pilihan ganda ke bank soal."""
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
+    cursor = conn.execute(
+        """
         INSERT INTO questions (
             mata_kuliah, topik, tingkat_kesulitan, pertanyaan,
             opsi_a, opsi_b, opsi_c, opsi_d, jawaban_benar, pembahasan
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (mata_kuliah, topik, tingkat_kesulitan, pertanyaan, opsi_a, opsi_b, opsi_c, opsi_d, jawaban_benar, pembahasan))
+        """,
+        (
+            mata_kuliah.strip(),
+            topik.strip(),
+            tingkat_kesulitan.strip(),
+            pertanyaan.strip(),
+            opsi_a.strip(),
+            opsi_b.strip(),
+            opsi_c.strip(),
+            opsi_d.strip(),
+            jawaban_benar.strip().upper(),
+            pembahasan.strip(),
+        ),
+    )
+    qid = cursor.lastrowid
     conn.commit()
     conn.close()
+    return qid
 
 
-def get_questions(mata_kuliah=None, topik=None, tingkat_kesulitan=None):
+def get_questions(mata_kuliah=None, topik=None, tingkat_kesulitan=None, include_answers=True):
     """Mengambil daftar soal dengan filter opsional."""
-    conn = get_connection()
-    cursor = conn.cursor()
-    query = "SELECT * FROM questions WHERE 1=1"
+    cols = "*" if include_answers else "id, mata_kuliah, topik, tingkat_kesulitan, pertanyaan, opsi_a, opsi_b, opsi_c, opsi_d"
+    query = f"SELECT {cols} FROM questions WHERE 1=1"
     params = []
 
     if mata_kuliah:
-        query += " AND mata_kuliah = ?"
-        params.append(mata_kuliah)
+        query += " AND LOWER(mata_kuliah) = LOWER(?)"
+        params.append(mata_kuliah.strip())
     if topik:
-        query += " AND topik = ?"
-        params.append(topik)
+        query += " AND LOWER(topik) = LOWER(?)"
+        params.append(topik.strip())
     if tingkat_kesulitan:
-        query += " AND tingkat_kesulitan = ?"
-        params.append(tingkat_kesulitan)
+        query += " AND LOWER(tingkat_kesulitan) = LOWER(?)"
+        params.append(tingkat_kesulitan.strip())
 
-    cursor.execute(query, params)
-    rows = cursor.fetchall()
+    conn = get_connection()
+    rows = conn.execute(query + " ORDER BY id ASC", params).fetchall()
     conn.close()
     return [dict(row) for row in rows]
 
@@ -228,53 +279,194 @@ def get_questions(mata_kuliah=None, topik=None, tingkat_kesulitan=None):
 def save_quiz_result(user_id, mata_kuliah, topik, skor, jumlah_benar, total_soal):
     """Menyimpan riwayat hasil kuis mahasiswa."""
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
+    cursor = conn.execute(
+        """
         INSERT INTO quiz_results (user_id, mata_kuliah, topik, skor, jumlah_benar, total_soal)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, (user_id, mata_kuliah, topik, skor, jumlah_benar, total_soal))
+        """,
+        (user_id, mata_kuliah, topik, skor, jumlah_benar, total_soal),
+    )
+    rid = cursor.lastrowid
     conn.commit()
     conn.close()
+    return rid
+
+
+def evaluate_quiz(user_id, answers, mata_kuliah=None, topik=None):
+    """Menilai jawaban pilihan ganda secara otomatis, menyimpan hasil, dan mengembalikan pembahasan."""
+    if not isinstance(answers, list) or not answers:
+        raise ValueError("Daftar jawaban harus berupa list dan tidak boleh kosong.")
+
+    conn = get_connection()
+    jumlah_benar = 0
+    detail = []
+    daftar_matkul = set()
+    daftar_topik = set()
+
+    for item in answers:
+        qid = int(item.get("question_id"))
+        jawaban_user = str(item.get("jawaban") or "").strip().upper()
+        if jawaban_user not in {"A", "B", "C", "D", ""}:
+            conn.close()
+            raise ValueError(f"Pilihan jawaban tidak valid untuk soal {qid}.")
+
+        soal = conn.execute("SELECT * FROM questions WHERE id = ?", (qid,)).fetchone()
+        if not soal:
+            conn.close()
+            raise ValueError(f"Soal dengan id {qid} tidak ditemukan.")
+
+        daftar_matkul.add(soal["mata_kuliah"])
+        daftar_topik.add(soal["topik"])
+        benar = jawaban_user == soal["jawaban_benar"].upper()
+        if benar:
+            jumlah_benar += 1
+
+        detail.append({
+            "question_id": soal["id"],
+            "pertanyaan": soal["pertanyaan"],
+            "jawaban_user": jawaban_user,
+            "jawaban_benar": soal["jawaban_benar"],
+            "benar": benar,
+            "pembahasan": soal["pembahasan"],
+        })
+
+    conn.close()
+    total_soal = len(detail)
+    skor = round((jumlah_benar / total_soal) * 100, 2)
+    mk_final = mata_kuliah or (next(iter(daftar_matkul)) if len(daftar_matkul) == 1 else "Campuran")
+    topik_final = topik or (next(iter(daftar_topik)) if len(daftar_topik) == 1 else "Campuran")
+
+    save_quiz_result(user_id, mk_final, topik_final, skor, jumlah_benar, total_soal)
+    return {
+        "mata_kuliah": mk_final,
+        "topik": topik_final,
+        "skor": skor,
+        "jumlah_benar": jumlah_benar,
+        "total_soal": total_soal,
+        "persentase_benar": skor,
+        "detail_jawaban": detail,
+    }
 
 
 def get_user_progress(user_id):
     """Mengambil seluruh riwayat nilai latihan satu mahasiswa."""
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT * FROM quiz_results WHERE user_id = ? ORDER BY tanggal DESC",
-        (user_id,)
-    )
-    rows = cursor.fetchall()
+    rows = conn.execute(
+        "SELECT * FROM quiz_results WHERE user_id = ? ORDER BY tanggal DESC, id DESC",
+        (user_id,),
+    ).fetchall()
     conn.close()
     return [dict(row) for row in rows]
 
 
+def get_progress_summary(user_id):
+    """Menghitung ringkasan progres, persentase benar, dan perkembangan per topik."""
+    riwayat = get_user_progress(user_id)
+    if not riwayat:
+        return {
+            "total_latihan": 0,
+            "rata_rata_skor": 0.0,
+            "persentase_benar": 0.0,
+            "riwayat": [],
+            "per_topik": [],
+            "kelebihan": [],
+            "kelemahan": [],
+        }
+
+    total_soal = sum(r["total_soal"] for r in riwayat)
+    total_benar = sum(r["jumlah_benar"] for r in riwayat)
+    grup_topik = {}
+    for r in reversed(riwayat):
+        kunci = (r["mata_kuliah"], r["topik"])
+        grup_topik.setdefault(kunci, []).append(r["skor"])
+
+    per_topik = []
+    for (mk, tp), daftar_skor in grup_topik.items():
+        rata = round(sum(daftar_skor) / len(daftar_skor), 2)
+        per_topik.append({
+            "mata_kuliah": mk,
+            "topik": tp,
+            "jumlah_latihan": len(daftar_skor),
+            "rata_rata_skor": rata,
+            "skor_terakhir": daftar_skor[-1],
+            "skor_tertinggi": max(daftar_skor),
+        })
+
+    per_topik.sort(key=lambda x: -x["rata_rata_skor"])
+    return {
+        "total_latihan": len(riwayat),
+        "rata_rata_skor": round(sum(r["skor"] for r in riwayat) / len(riwayat), 2),
+        "persentase_benar": round((total_benar / total_soal) * 100, 2) if total_soal else 0.0,
+        "riwayat": riwayat,
+        "per_topik": per_topik,
+        "kelebihan": [t for t in per_topik if t["rata_rata_skor"] >= 75],
+        "kelemahan": sorted([t for t in per_topik if t["rata_rata_skor"] < 75], key=lambda x: x["rata_rata_skor"]),
+    }
+
+
 # ==========================================
-# FUNGSI STUDY SESSION
+# STUDY SESSION
 # ==========================================
 
 def create_study_session(creator_id, partner_id, mata_kuliah, topik, waktu_belajar):
     """Membuat jadwal sesi belajar bersama."""
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
+    cursor = conn.execute(
+        """
         INSERT INTO study_sessions (creator_id, partner_id, mata_kuliah, topik, waktu_belajar)
         VALUES (?, ?, ?, ?, ?)
-    """, (creator_id, partner_id, mata_kuliah, topik, waktu_belajar))
+        """,
+        (creator_id, partner_id, mata_kuliah.strip(), topik.strip(), waktu_belajar.strip()),
+    )
+    sid = cursor.lastrowid
     conn.commit()
     conn.close()
+    return sid
 
 
 def get_user_study_sessions(user_id):
     """Mengambil daftar sesi belajar yang dibuat atau diikuti mahasiswa."""
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT * FROM study_sessions
-        WHERE creator_id = ? OR partner_id = ?
-        ORDER BY id DESC
-    """, (user_id, user_id))
-    rows = cursor.fetchall()
+    rows = conn.execute(
+        """
+        SELECT s.*, uc.username AS creator_username, up.username AS partner_username
+        FROM study_sessions s
+        JOIN users uc ON uc.id = s.creator_id
+        JOIN users up ON up.id = s.partner_id
+        WHERE s.creator_id = ? OR s.partner_id = ?
+        ORDER BY s.id DESC
+        """,
+        (user_id, user_id),
+    ).fetchall()
     conn.close()
     return [dict(row) for row in rows]
+
+
+def update_study_session_status(session_id, user_id, status_baru):
+    """Memperbarui status sesi belajar jika user adalah peserta yang berhak."""
+    status_clean = (status_baru or "").strip().lower()
+    if status_clean not in VALID_STATUS:
+        return False, "Status sesi tidak valid."
+
+    conn = get_connection()
+    sess = conn.execute("SELECT * FROM study_sessions WHERE id = ?", (session_id,)).fetchone()
+    if not sess:
+        conn.close()
+        return False, "Sesi belajar tidak ditemukan."
+
+    if user_id not in (sess["creator_id"], sess["partner_id"]):
+        conn.close()
+        return False, "Anda tidak memiliki akses ke sesi ini."
+
+    if status_clean in {"diterima", "ditolak"} and user_id != sess["partner_id"]:
+        conn.close()
+        return False, "Hanya partner yang diundang yang dapat menerima atau menolak."
+
+    if status_clean == "dibatalkan" and user_id != sess["creator_id"]:
+        conn.close()
+        return False, "Hanya pembuat sesi yang dapat membatalkan sesi."
+
+    conn.execute("UPDATE study_sessions SET status = ? WHERE id = ?", (status_clean, session_id))
+    conn.commit()
+    conn.close()
+    return True, "Status sesi berhasil diperbarui."
