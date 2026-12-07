@@ -111,29 +111,57 @@
     const container = document.getElementById("history-container");
     try {
       const data = await apiRequest("/progress");
-      const list = data.progress || data.history || (Array.isArray(data) ? data : []);
+
+      // Cari array riwayat dari berbagai kemungkinan nama key backend
+      const list =
+        data.riwayat ||
+        data.riwayat_kuis ||
+        data.attempts ||
+        data.quiz_history ||
+        data.history ||
+        data.progress ||
+        data.per_mata_kuliah ||
+        (Array.isArray(data) ? data : []);
+
+      // Ambil angka ringkasan langsung dari backend (fallback hitung dari list)
+      const scores = list.map((item) =>
+        Number(item.skor ?? item.score ?? item.rata_rata_skor ?? item.nilai ?? 0)
+      );
+
+      const totalKuis =
+        data.total_kuis ??
+        data.total_latihan ??
+        data.jumlah_kuis ??
+        list.length;
+
+      const avgSkor =
+        data.rata_rata_skor ??
+        data.avg_score ??
+        data.average_score ??
+        (scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2) : 0);
+
+      const maxSkor =
+        data.skor_tertinggi ??
+        data.max_score ??
+        data.highest_score ??
+        (scores.length ? Math.max(...scores) : 0);
+
+      document.getElementById("stat-total").textContent = totalKuis;
+      document.getElementById("stat-avg").textContent = `${avgSkor}%`;
+      document.getElementById("stat-max").textContent = `${maxSkor}%`;
 
       if (!list.length) {
-        container.innerHTML = `
-          <p style="color: var(--ink-secondary);">
-            Belum ada riwayat kuis. Yuk mulai latihan pertama di menu <strong>Bank Soal</strong>!
-          </p>`;
+        container.innerHTML = totalKuis > 0
+          ? `<p style="color: var(--ink-secondary);">Total <strong>${totalKuis}</strong> kuis tercatat dengan rata-rata <strong>${avgSkor}%</strong>.</p>`
+          : `<p style="color: var(--ink-secondary);">Belum ada riwayat kuis. Yuk mulai latihan pertama di menu <strong>Bank Soal</strong>!</p>`;
         return;
       }
-
-      const scores = list.map((item) => Number(item.skor ?? item.score ?? 0));
-      const avg = (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1);
-      const max = Math.max(...scores);
-
-      document.getElementById("stat-total").textContent = list.length;
-      document.getElementById("stat-avg").textContent = avg;
-      document.getElementById("stat-max").textContent = max;
 
       container.innerHTML = `
         <table class="history-table">
           <thead>
             <tr>
-              <th>Mata Kuliah</th>
+              <th>Mata Kuliah / Topik</th>
               <th>Skor</th>
               <th>Capaian</th>
               <th>Tanggal</th>
@@ -141,12 +169,13 @@
           </thead>
           <tbody>
             ${list.map((item) => {
-              const s = Math.min(100, Math.max(0, Number(item.skor ?? item.score ?? 0)));
-              const tgl = (item.tanggal || item.created_at || "-").slice(0, 16);
+              const s = Math.min(100, Math.max(0, Number(item.skor ?? item.score ?? item.rata_rata_skor ?? item.nilai ?? 0)));
+              const tgl = String(item.tanggal || item.waktu || item.created_at || "-").slice(0, 16);
+              const judul = item.mata_kuliah || item.topik || "Umum";
               return `
                 <tr>
-                  <td><strong>${item.mata_kuliah || "Umum"}</strong></td>
-                  <td><strong>${s}</strong></td>
+                  <td><strong>${judul}</strong></td>
+                  <td><strong>${s}%</strong></td>
                   <td>
                     <div class="score-bar-bg">
                       <div class="score-bar-fill" style="width: ${s}%;"></div>

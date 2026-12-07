@@ -9,14 +9,19 @@
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
   {% block head %}{% endblock %}
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='logo.jpg') }}">
 </head>
 <body>
   <nav class="navbar">
     <div class="nav-container">
-      <a href="{{ '/dashboard' if session.get('user_id') else '/' }}" class="brand">
-        <span class="brand-cube">TB</span>
-        <span>Teman Belajar</span>
-      </a>
+<a href="/dashboard" class="brand" style="display: flex; align-items: center; gap: 10px; text-decoration: none;">
+  <img
+    src="{{ url_for('static', filename='logo.jpg') }}"
+    alt="Logo Teman Belajar"
+    style="height: 38px; width: 38px; object-fit: cover; border-radius: 10px;"
+  />
+  <span style="font-weight: 800; font-size: 1.1rem; color: #0F172A;">Teman Belajar</span>
+</a>
 
       {% if session.get('user_id') %}
       <div class="nav-links">

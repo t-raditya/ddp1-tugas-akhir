@@ -112,6 +112,62 @@ def quiz_page():
         username=session.get("username"),
     )
 
+@app.route("/api/quiz/chat", methods=["POST"])
+def api_quiz_chat():
+    if not _current_user_id():
+        return jsonify({"error": "Harap login terlebih dahulu."}), 401
+
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        return jsonify({"error": "GEMINI_API_KEY belum diatur di terminal."}), 500
+
+    data = request.get_json(silent=True) or {}
+    mata_kuliah = data.get("mata_kuliah", "Umum")
+    quiz_context = data.get("quiz_context", "")
+    history = data.get("history", [])
+    user_message = (data.get("message") or "").strip()
+
+    if not user_message:
+        return jsonify({"error": "Pertanyaan tidak boleh kosong."}), 400
+
+    system_prompt = (
+        f"Kamu adalah tutor mahasiswa yang ramah untuk mata kuliah {mata_kuliah}.\n"
+        "Berikut adalah daftar soal dan jawaban yang baru saja dikerjakan mahasiswa:\n"
+        f"{quiz_context}\n\n"
+        "Tugasmu: Jawab pertanyaan mahasiswa terkait soal-soal di atas dengan jelas, runtut, "
+        "dan mudah dipahami dalam bahasa Indonesia."
+    )
+
+    contents = [{"role": "user", "parts": [{"text": system_prompt}]}]
+    contents.append({"role": "model", "parts": [{"text": "Siap! Silakan tanyakan soal mana yang ingin dibahas."}]})
+
+    for msg in history:
+        role = "user" if msg.get("role") == "user" else "model"
+        contents.append({"role": role, "parts": [{"text": msg.get("text", "")}]})
+
+    contents.append({"role": "user", "parts": [{"text": user_message}]})
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
+    payload = json.dumps({"contents": contents}).encode("utf-8")
+
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+            reply = result["candidates"][0]["content"]["parts"][0]["text"]
+            return jsonify({"reply": reply}), 200
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="ignore")
+        return jsonify({"error": f"HTTP {e.code}: {detail}"}), 502
+    except Exception as e:
+        return jsonify({"error": f"Terjadi kesalahan: {str(e)}"}), 500
+
 @app.route("/api/quiz/explain", methods=["POST"])
 def api_quiz_explain():
     if not _current_user_id():
@@ -134,7 +190,10 @@ def api_quiz_explain():
         "dan jelaskan konsepnya secara singkat, runtut, dan mudah dipahami dalam bahasa Indonesia."
     )
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    if api_key.startswith("AQ."):
+        url = f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
+    else:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
     payload = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}]
     }).encode("utf-8")
@@ -408,8 +467,14 @@ def study_sessions():
         return jsonify({"error": "Partner tidak valid."}), 400
 
     mata_kuliah = str(data.get("mata_kuliah") or "").strip()
-    topik = str(data.get("topik") or "").strip()
-    waktu_belajar = str(data.get("waktu_belajar") or "").strip()
+    topik = str(data.get("topik") or data.get("catatan") or "").strip()
+    waktu_belajar = str(
+        data.get("waktu_belajar")
+        or data.get("jadwal")
+        or data.get("jadwal_belajar")
+        or data.get("waktu")
+        or ""
+    ).strip()
     if not mata_kuliah or not topik or not waktu_belajar:
         return jsonify({"error": "mata_kuliah, topik, dan waktu_belajar wajib diisi."}), 400
 

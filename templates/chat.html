@@ -309,7 +309,7 @@
     document.getElementById("btn-leave-call").style.display = "inline-block";
 
     const iframe = document.getElementById("jitsi-frame");
-    iframe.src = `https://meet.ffmuc.net/${encodeURIComponent(roomId)}#config.prejoinPageEnabled=false&userInfo.displayName="${encodeURIComponent(CURRENT_USERNAME)}"`;
+    iframe.src = `https://p2p.mirotalk.com/join/${encodeURIComponent(roomId)}?name=${encodeURIComponent(CURRENT_USERNAME)}`;
   }
 
   function createCustomRoom() {

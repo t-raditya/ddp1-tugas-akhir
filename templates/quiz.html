@@ -40,24 +40,78 @@
     background: linear-gradient(135deg, #2563EB, #DC2626);
     color: #fff;
   }
-
-  .result-banner.show { display: block; }
   .result-banner.show { display: block; }
 
-  .ai-box {
+  /* Panel Pembahasan & Tanya Jawab AI */
+  .ai-panel {
     display: none;
-    margin-top: 0.85rem;
-    padding: 0.9rem 1rem;
-    border-radius: 10px;
-    background: #EFF6FF;
+    margin-bottom: 1.5rem;
     border: 1.5px solid #BFDBFE;
-    font-size: 0.88rem;
-    line-height: 1.55;
+    background: #F8FAFC;
+    border-radius: 14px;
+    padding: 1.25rem;
+  }
+  .ai-panel.show { display: block; }
+
+  .ai-quick-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.75rem 0;
+  }
+
+  .ai-chip {
+    font-size: 0.8rem;
+    padding: 0.4rem 0.75rem;
+    border-radius: 999px;
+    border: 1px solid #93C5FD;
+    background: #EFF6FF;
+    color: #1D4ED8;
+    cursor: pointer;
+  }
+  .ai-chip:hover { background: #DBEAFE; }
+
+  .ai-chat-log {
+    max-height: 340px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.85rem;
+    background: #FFFFFF;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    margin-bottom: 0.75rem;
+  }
+
+  .ai-msg {
+    max-width: 85%;
+    padding: 0.7rem 0.95rem;
+    border-radius: 12px;
+    font-size: 0.9rem;
+    line-height: 1.5;
     white-space: pre-wrap;
   }
-  .ai-box.show { display: block; }
-</style>
-  
+
+  .ai-msg.user {
+    align-self: flex-end;
+    background: #2563EB;
+    color: #fff;
+    border-bottom-right-radius: 4px;
+  }
+
+  .ai-msg.model {
+    align-self: flex-start;
+    background: #EFF6FF;
+    color: #0F172A;
+    border: 1px solid #DBEAFE;
+    border-bottom-left-radius: 4px;
+  }
+
+  .ai-input-row {
+    display: flex;
+    gap: 0.6rem;
+  }
 </style>
 {% endblock %}
 
@@ -65,7 +119,7 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">Bank Soal & Latihan</h1>
-    <p class="page-subtitle">Uji pemahamanmu per mata kuliah dan simpan skornya otomatis ke pelacak progres.</p>
+    <p class="page-subtitle">Kerjakan soal, kumpulkan jawaban, lalu diskusi pembahasan langsung dengan AI.</p>
   </div>
   <a href="/progress-hub" class="btn btn-ghost">Lihat Progres</a>
 </div>
@@ -73,6 +127,43 @@
 <div id="result-banner" class="result-banner">
   <h2 id="result-score" style="font-size: 1.4rem; margin-bottom: 0.25rem;"></h2>
   <p id="result-detail" style="opacity: 0.92; font-size: 0.92rem;"></p>
+</div>
+
+<!-- Panel Pembahasan & Tanya Jawab AI (Terbuka otomatis setelah Submit) -->
+<div id="ai-panel" class="ai-panel">
+  <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+    <div>
+      <h3 style="margin:0; font-size:1.05rem;">✨ Pembahasan & Tanya Jawab AI</h3>
+      <p style="margin:0.2rem 0 0; font-size:0.84rem; color:#64748B;">
+        Tanyakan soal mana yang bikin bingung atau minta AI membahas semua jawabanmu.
+      </p>
+    </div>
+  </div>
+
+  <div class="ai-quick-chips">
+    <button type="button" class="ai-chip" onclick="sendQuickPrompt('Bahas semua soal di atas dan jelaskan mana jawaban saya yang benar dan salah.')">
+      Bahas semua soal
+    </button>
+    <button type="button" class="ai-chip" onclick="sendQuickPrompt('Fokus jelaskan soal yang jawaban saya masih kurang tepat saja.')">
+      Fokus yang salah saja
+    </button>
+    <button type="button" class="ai-chip" onclick="sendQuickPrompt('Berikan rangkuman konsep penting dari latihan soal ini.')">
+      Rangkum materi kuis
+    </button>
+  </div>
+
+  <div id="ai-chat-log" class="ai-chat-log"></div>
+
+  <form id="ai-chat-form" class="ai-input-row">
+    <input
+      type="text"
+      id="ai-chat-input"
+      class="form-input"
+      placeholder="Tulis pertanyaanmu (misal: Kenapa soal nomor 2 jawabannya itu?)..."
+      required
+    />
+    <button type="submit" id="ai-send-btn" class="btn btn-primary">Kirim</button>
+  </form>
 </div>
 
 <div class="filter-bar">
@@ -94,7 +185,7 @@
   </div>
   <div id="submit-wrap" style="display: none; margin-top: 1.25rem; text-align: right;">
     <button type="submit" class="btn btn-primary" style="padding: 0.75rem 1.5rem;">
-      Kumpulkan Jawaban
+      Kumpulkan Jawaban & Buka Pembahasan AI
     </button>
   </div>
 </form>
@@ -103,12 +194,39 @@
 {% block scripts %}
 <script>
   let currentQuestions = [];
+  let aiChatHistory = [];
+  let latestQuizContext = "";
+
+  function extractOptions(q) {
+    // 1. Jika database mengembalikan object/array di q.opsi, q.pilihan, atau q.options
+    const nested = q.opsi || q.pilihan || q.options;
+    if (nested && (Array.isArray(nested) || typeof nested === "object")) {
+      return nested;
+    }
+
+    // 2. Jika database memakai kolom terpisah (opsi_a..d / pilihan_a..d)
+    const map = {};
+    ["a", "b", "c", "d"].forEach((h) => {
+      const val =
+        q[`opsi_${h}`] ||
+        q[`pilihan_${h}`] ||
+        q[`option_${h}`] ||
+        q[h.toUpperCase()];
+      if (val) map[h.toUpperCase()] = val;
+    });
+    if (Object.keys(map).length > 0) return map;
+
+    return ["A", "B", "C", "D"];
+  }
 
   async function loadQuestions() {
     const container = document.getElementById("quiz-container");
     const submitWrap = document.getElementById("submit-wrap");
     const matkul = document.getElementById("filter-matkul").value;
+
     document.getElementById("result-banner").classList.remove("show");
+    document.getElementById("ai-panel").classList.remove("show");
+    aiChatHistory = [];
 
     try {
       const url = matkul ? `/questions?mata_kuliah=${encodeURIComponent(matkul)}` : "/questions";
@@ -122,7 +240,7 @@
       }
 
       container.innerHTML = currentQuestions.map((q, idx) => {
-        const opts = q.pilihan || q.options || ["A", "B", "C", "D"];
+        const opts = extractOptions(q);
         const opsiHtml = Array.isArray(opts)
           ? opts.map((opt) => `
               <label class="option-label">
@@ -155,30 +273,103 @@
     }
   }
 
+  function appendChatBubble(role, text) {
+    const log = document.getElementById("ai-chat-log");
+    const div = document.createElement("div");
+    div.className = `ai-msg ${role}`;
+    div.textContent = text;
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+    return div;
+  }
+
+  async function sendToAI(message) {
+    const sendBtn = document.getElementById("ai-send-btn");
+    appendChatBubble("user", message);
+    const loadingBubble = appendChatBubble("model", "Sedang mengetik pembahasan...");
+    sendBtn.disabled = true;
+
+    try {
+      const res = await apiRequest("/api/quiz/chat", {
+        method: "POST",
+        body: JSON.stringify({
+          mata_kuliah: document.getElementById("filter-matkul").value || "Campuran",
+          quiz_context: latestQuizContext,
+          history: aiChatHistory,
+          message,
+        }),
+      });
+
+      loadingBubble.textContent = res.reply;
+      aiChatHistory.push({ role: "user", text: message });
+      aiChatHistory.push({ role: "model", text: res.reply });
+    } catch (err) {
+      loadingBubble.textContent = "Gagal menghubungi AI: " + err.message;
+    } finally {
+      sendBtn.disabled = false;
+    }
+  }
+
+  function sendQuickPrompt(text) {
+    sendToAI(text);
+  }
+
+  document.getElementById("ai-chat-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = document.getElementById("ai-chat-input");
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    sendToAI(text);
+  });
+
   document.getElementById("quiz-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const answers = {};
-    currentQuestions.forEach((q) => {
+    const answersList = [];
+    const contextLines = [];
+
+    currentQuestions.forEach((q, idx) => {
       const selected = document.querySelector(`input[name="q_${q.id}"]:checked`);
-      if (selected) answers[q.id] = selected.value;
+      const ans = selected ? selected.value : "";
+      if (selected) {
+        answersList.push({
+          question_id: q.id,
+          answer: ans,
+          jawaban: ans,
+        });
+      }
+      const opts = extractOptions(q);
+      const teksOpsi = !Array.isArray(opts) && opts[ans] ? `${ans}. ${opts[ans]}` : ans;
+      contextLines.push(
+        `Soal ${idx + 1}: ${q.pertanyaan || q.question}\nJawaban mahasiswa: ${teksOpsi || "Tidak dijawab"}`
+      );
     });
+
+    latestQuizContext = contextLines.join("\n\n");
 
     try {
       const res = await apiRequest("/quiz/submit", {
         method: "POST",
         body: JSON.stringify({
           mata_kuliah: document.getElementById("filter-matkul").value || "Campuran",
-          answers,
+          answers: answersList,
         }),
       });
 
-      const skor = res.skor ?? res.score ?? 0;
+      const hasil = res.result || res;
+      const skor = hasil.skor ?? hasil.score ?? 0;
       document.getElementById("result-score").textContent = `Skor Kamu: ${skor}`;
       document.getElementById("result-detail").textContent =
-        res.message || "Jawaban berhasil dinilai dan dicatat ke progres belajar.";
+        res.message || "Jawaban berhasil dinilai. Kamu bisa langsung diskusi pembahasannya dengan AI di bawah ini.";
       document.getElementById("result-banner").classList.add("show");
+
+      aiChatHistory = [];
+      document.getElementById("ai-chat-log").innerHTML = "";
+      document.getElementById("ai-panel").classList.add("show");
       window.scrollTo({ top: 0, behavior: "smooth" });
-      showToast("Kuis selesai dinilai!");
+      showToast("Kuis selesai! Panel pembahasan AI terbuka.");
+
+      sendToAI("Tolong berikan pembahasan singkat untuk soal-soal yang baru saja saya kerjakan.");
     } catch (err) {
       showToast(err.message, "error");
     }
