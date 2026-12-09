@@ -106,7 +106,7 @@
         <span>&rarr;</span>
       </a>
       <a href="/sessions" class="action-tile">
-        <div>Sesi Belajar<span>Kelola undangan belajar bareng</span></div>
+        <div>Sesi Belajar<span id="dash-notif-hint">Kelola undangan belajar bareng</span></div>
         <span>&rarr;</span>
       </a>
     </div>
@@ -212,6 +212,14 @@
         (s) => s.status === "terjadwal" || s.status === "diterima"
       ).length;
       document.getElementById("stat-sesi").textContent = aktif;
+    } catch {}
+
+    try {
+      const notif = await apiRequest("/notifications?unread_only=true");
+      if (notif.unread_count > 0) {
+        const hint = document.getElementById("dash-notif-hint");
+        if (hint) hint.textContent = `${notif.unread_count} undangan belajar baru menunggu!`;
+      }
     } catch {}
   }
 

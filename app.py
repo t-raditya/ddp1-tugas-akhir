@@ -1,11 +1,12 @@
-import os
-import json
-import re
-import urllib.request
-import urllib.error
-import secrets
 from datetime import datetime, timedelta
-from flask import Flask, jsonify, request, session
+import json
+import os
+import re
+import secrets
+import urllib.error
+import urllib.request
+
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 
 import database as db
 import matching
@@ -32,12 +33,13 @@ def _current_user_id():
         return uid
     return None
 
+
 def _wants_html():
     """Mengecek apakah client adalah browser yang meminta halaman HTML."""
     best = request.accept_mimetypes.best_match(["application/json", "text/html"])
     return best == "text/html" and request.accept_mimetypes[best] > request.accept_mimetypes["application/json"]
 
-from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+
 @app.route("/")
 def home():
     uid = _current_user_id()
@@ -50,11 +52,13 @@ def home():
             "status": "logged_in",
             "username": session.get("username"),
             "profile": db.get_profile(uid),
+            "unread_notifications": db.count_unread_notifications(uid),
         })
     return jsonify({
         "status": "guest",
         "message": "Selamat datang di API Teman Belajar. Silakan /register atau /login.",
     })
+
 
 @app.route("/dashboard")
 def dashboard_page():
@@ -66,6 +70,8 @@ def dashboard_page():
         active_page="dashboard",
         username=session.get("username"),
     )
+
+
 @app.route("/chat")
 def chat_page():
     uid = _current_user_id()
@@ -77,6 +83,7 @@ def chat_page():
         current_user_id=uid,
         username=session.get("username"),
     )
+
 
 @app.route("/partners")
 def partners_page():
@@ -101,6 +108,7 @@ def sessions_page():
         username=session.get("username"),
     )
 
+
 @app.route("/quiz")
 def quiz_page():
     uid = _current_user_id()
@@ -111,6 +119,7 @@ def quiz_page():
         active_page="quiz",
         username=session.get("username"),
     )
+
 
 @app.route("/api/quiz/chat", methods=["POST"])
 def api_quiz_chat():
@@ -167,6 +176,7 @@ def api_quiz_chat():
         return jsonify({"error": f"HTTP {e.code}: {detail}"}), 502
     except Exception as e:
         return jsonify({"error": f"Terjadi kesalahan: {str(e)}"}), 500
+
 
 @app.route("/api/quiz/explain", methods=["POST"])
 def api_quiz_explain():
@@ -227,6 +237,7 @@ def progress_page():
         username=session.get("username"),
     )
 
+
 @app.route("/api/chat/users", methods=["GET"])
 def api_chat_users():
     uid = _current_user_id()
@@ -252,6 +263,7 @@ def api_messages(partner_id):
 
     db.send_message(uid, partner_id, content)
     return jsonify({"message": "Terkirim"}), 201
+
 
 @app.route("/profile/import-ics", methods=["POST"])
 def import_ics_schedule():
@@ -301,7 +313,6 @@ def import_ics_schedule():
         "message": f"Berhasil membaca kalender! Ditemukan {len(slot_sibuk)} slot sibuk.",
         "jadwal_kosong": jadwal_kosong,
     }), 200
-
 
 
 @app.route("/register", methods=["POST"])
@@ -467,7 +478,7 @@ def study_sessions():
         return jsonify({"error": "Partner tidak valid."}), 400
 
     mata_kuliah = str(data.get("mata_kuliah") or "").strip()
-    topik = str(data.get("topik") or data.get("catatan") or "").strip()
+    topik = str(data.get("topik") or data.get("catatan") or "Diskusi Materi").strip()
     waktu_belajar = str(
         data.get("waktu_belajar")
         or data.get("jadwal")
@@ -475,8 +486,8 @@ def study_sessions():
         or data.get("waktu")
         or ""
     ).strip()
-    if not mata_kuliah or not topik or not waktu_belajar:
-        return jsonify({"error": "mata_kuliah, topik, dan waktu_belajar wajib diisi."}), 400
+    if not mata_kuliah or not waktu_belajar:
+        return jsonify({"error": "mata_kuliah dan waktu_belajar wajib diisi."}), 400
 
     sid = db.create_study_session(user_id, partner_id, mata_kuliah, topik, waktu_belajar)
     return jsonify({"message": "Sesi belajar berhasil dibuat!", "id": sid}), 201
@@ -493,6 +504,43 @@ def update_study_session(session_id):
     if not ok:
         return jsonify({"error": msg}), 400
     return jsonify({"message": msg}), 200
+
+
+@app.route("/notifications", methods=["GET"])
+def notifications():
+    user_id = _current_user_id()
+    if not user_id:
+        return jsonify({"error": "Harap login terlebih dahulu."}), 401
+
+    unread_only = request.args.get("unread_only", "false").lower() == "true"
+    daftar = db.get_user_notifications(user_id, unread_only=unread_only)
+    return jsonify({
+        "unread_count": db.count_unread_notifications(user_id),
+        "notifications": daftar,
+    }), 200
+
+
+@app.route("/notifications/<int:notification_id>/read", methods=["PATCH"])
+def read_notification(notification_id):
+    user_id = _current_user_id()
+    if not user_id:
+        return jsonify({"error": "Harap login terlebih dahulu."}), 401
+
+    ok, msg = db.mark_notification_read(notification_id, user_id)
+    if not ok:
+        status_code = 403 if "akses" in msg.lower() else 404
+        return jsonify({"error": msg}), status_code
+    return jsonify({"message": msg}), 200
+
+
+@app.route("/notifications/read-all", methods=["PATCH"])
+def read_all_notifications():
+    user_id = _current_user_id()
+    if not user_id:
+        return jsonify({"error": "Harap login terlebih dahulu."}), 401
+
+    updated = db.mark_all_notifications_read(user_id)
+    return jsonify({"message": "Semua notifikasi ditandai sudah dibaca.", "updated": updated}), 200
 
 
 if __name__ == "__main__":

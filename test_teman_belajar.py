@@ -64,15 +64,48 @@ class TestTemanBelajar(unittest.TestCase):
         self.assertEqual(summary["total_latihan"], 4)
         self.assertGreater(summary["persentase_benar"], 0)
 
-    def test_study_session(self):
+    def test_study_session_dan_notifikasi(self):
         budi = db.login_user("budi123", "password123")
         siti = db.login_user("siti_a", "password123")
         andi = db.login_user("andi_p", "password123")
 
+        unread_awal = db.count_unread_notifications(siti["id"])
         sid = db.create_study_session(budi["id"], siti["id"], "Kalkulus", "Turunan", "Rabu Siang")
+
+        # Partner menerima notifikasi undangan baru
+        self.assertEqual(db.count_unread_notifications(siti["id"]), unread_awal + 1)
+        notif_siti = db.get_user_notifications(siti["id"], unread_only=True)
+        self.assertEqual(notif_siti[0]["session_id"], sid)
+        self.assertEqual(notif_siti[0]["sender_id"], budi["id"])
+
+        # User lain tidak boleh menandai notifikasi Siti
+        self.assertFalse(db.mark_notification_read(notif_siti[0]["id"], andi["id"])[0])
+        # Siti menandai notifikasi sebagai sudah dibaca
+        self.assertTrue(db.mark_notification_read(notif_siti[0]["id"], siti["id"])[0])
+        self.assertEqual(db.count_unread_notifications(siti["id"]), unread_awal)
+        db.mark_all_notifications_read(siti["id"])
+        self.assertEqual(db.count_unread_notifications(siti["id"]), 0)
+
         self.assertFalse(db.update_study_session_status(sid, andi["id"], "diterima")[0])
         self.assertTrue(db.update_study_session_status(sid, siti["id"], "diterima")[0])
         self.assertTrue(db.update_study_session_status(sid, budi["id"], "selesai")[0])
+
+        # Pastikan menerima undangan otomatis menandai notifikasi terkait sudah dibaca
+        sid2 = db.create_study_session(budi["id"], siti["id"], "DDP1", "Rekursi", "Kamis Sore")
+        self.assertEqual(db.count_unread_notifications(siti["id"]), 1)
+        self.assertTrue(db.update_study_session_status(sid2, siti["id"], "diterima")[0])
+        self.assertEqual(db.count_unread_notifications(siti["id"]), 0)
+
+    def test_chat_messages(self):
+        budi = db.login_user("budi123", "password123")
+        siti = db.login_user("siti_a", "password123")
+        others = db.get_all_other_users(budi["id"])
+        self.assertTrue(any(u["id"] == siti["id"] for u in others))
+
+        db.send_message(budi["id"], siti["id"], "Halo Siti, jadi belajar jam 9?")
+        conv = db.get_conversation(budi["id"], siti["id"])
+        self.assertEqual(len(conv), 1)
+        self.assertEqual(conv[0]["content"], "Halo Siti, jadi belajar jam 9?")
 
 
 if __name__ == "__main__":

@@ -455,3 +455,118 @@ body {
 @media (max-width: 860px) {
   .stats-grid, .dashboard-grid, .form-row { grid-template-columns: 1fr; }
 }
+
+/* Notification Bell & Dropdown */
+.notif-wrapper {
+  position: relative;
+}
+
+.notif-btn {
+  position: relative;
+  background: var(--bg-subtle);
+  border: 2px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.42rem 0.7rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.notif-btn:hover {
+  border-color: var(--accent-primary);
+}
+
+.notif-badge {
+  background: var(--accent-warm);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.notif-badge.hidden {
+  display: none;
+}
+
+.notif-dropdown {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  width: 340px;
+  max-width: 90vw;
+  background: var(--bg-surface);
+  border: 2px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  z-index: 120;
+  display: none;
+  overflow: hidden;
+}
+
+.notif-dropdown.open {
+  display: block;
+}
+
+.notif-header {
+  padding: 0.75rem 1rem;
+  border-bottom: 1.5px solid var(--border-color);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.notif-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.notif-item {
+  padding: 0.8rem 1rem;
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.notif-item.unread {
+  background: #F4F7FF;
+}
+
+.notif-item:last-child {
+  border-bottom: none;
+}
+
+.notif-msg {
+  font-size: 0.85rem;
+  color: var(--ink-primary);
+  line-height: 1.4;
+}
+
+.notif-meta {
+  font-size: 0.75rem;
+  color: var(--ink-secondary);
+}
+
+.notif-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.notif-empty {
+  padding: 1.1rem 1rem;
+  text-align: center;
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+}

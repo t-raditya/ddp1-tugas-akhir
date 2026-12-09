@@ -28,8 +28,15 @@
     color: #3730A3;
   }
 
+  .status-pill.diterima { background: #DBEAFE; color: #1E40AF; }
   .status-pill.selesai { background: #DCFCE7; color: #166534; }
+  .status-pill.ditolak,
   .status-pill.dibatalkan { background: #FEE2E2; color: #991B1B; }
+
+  .invite-banner {
+    border-left: 5px solid var(--accent-primary);
+    background: #F4F7FF;
+  }
 </style>
 {% endblock %}
 
@@ -37,56 +44,193 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">Sesi Belajar</h1>
-    <p class="page-subtitle">Pantau jadwal belajar bareng dan langsung masuk ke room call saat waktunya tiba.</p>
+    <p class="page-subtitle">Pantau undangan masuk, terima atau tolak ajakan belajar, dan masuk ke room chat.</p>
   </div>
   <a href="/partners" class="btn btn-primary">+ Ajak Partner Baru</a>
 </div>
 
-<div id="sessions-container" class="sessions-list">
-  <div class="iso-card">Memuat daftar sesi belajar...</div>
-</div>
+<section style="margin-bottom: 1.75rem;">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.75rem; gap:0.75rem; flex-wrap:wrap;">
+    <h2 style="font-size: 1.2rem;">Notifikasi Undangan Sesi Belajar</h2>
+    <button type="button" id="btn-read-all-sessions" class="btn btn-ghost" style="padding:0.4rem 0.8rem; font-size:0.82rem;">Tandai Semua Dibaca</button>
+  </div>
+  <div id="invites-container" class="sessions-list">
+    <div class="iso-card">Memuat notifikasi undangan...</div>
+  </div>
+</section>
+
+<section>
+  <h2 style="font-size: 1.2rem; margin-bottom:0.75rem;">Semua Sesi Belajar</h2>
+  <div id="sessions-container" class="sessions-list">
+    <div class="iso-card">Memuat daftar sesi belajar...</div>
+  </div>
+</section>
 {% endblock %}
 
 {% block scripts %}
 <script>
-  async function loadSessions() {
-    const container = document.getElementById("sessions-container");
+  function createEl(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  async function updateSessionStatus(sessionId, status) {
     try {
-      const data = await apiRequest("/study-sessions");
-      const list = data.study_sessions || [];
-
-      if (!list.length) {
-        container.innerHTML = `
-          <div class="iso-card">
-            <strong>Belum ada sesi belajar.</strong>
-            <p style="color:var(--ink-secondary); margin-top:0.35rem;">
-              Cari partner di halaman <strong>Cari Partner</strong> lalu klik <strong>Ajak Belajar</strong>.
-            </p>
-          </div>`;
-        return;
-      }
-
-      container.innerHTML = list.map((s) => `
-        <div class="iso-card session-card">
-          <div>
-            <div style="display:flex; align-items:center; gap:0.6rem; margin-bottom:0.35rem;">
-              <h3 style="font-size:1.05rem;">${s.mata_kuliah || "Sesi Belajar"}</h3>
-              <span class="status-pill ${s.status || ""}">${s.status || "terjadwal"}</span>
-            </div>
-            <div style="font-size:0.88rem; color:var(--ink-secondary);">
-              <strong>Jadwal:</strong> ${s.jadwal || "-"} &nbsp;•&nbsp;
-              <strong>Topik:</strong> ${s.topik || "-"}
-            </div>
-          </div>
-          <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-            <a href="/chat" class="btn btn-warm" style="font-size:0.85rem;">Masuk Chat / Call</a>
-          </div>
-        </div>
-      `).join("");
+      await apiRequest(`/study-sessions/${sessionId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      showToast(`Status sesi diubah menjadi ${status}.`);
+      await loadSessions();
+      if (typeof fetchNotifications === "function") fetchNotifications();
     } catch (err) {
-      container.innerHTML = `<div class="iso-card"><strong style="color:var(--accent-warm);">${err.message}</strong></div>`;
+      showToast(err.message, "error");
     }
   }
+
+  function renderNotificationsSection(notifications) {
+    const container = document.getElementById("invites-container");
+    container.innerHTML = "";
+    if (!notifications.length) {
+      const card = createEl("div", "iso-card");
+      const strong = createEl("strong", "", "Belum ada notifikasi undangan masuk.");
+      card.appendChild(strong);
+      container.appendChild(card);
+      return;
+    }
+
+    notifications.forEach((n) => {
+      const card = createEl("div", `iso-card session-card${n.is_read ? "" : " invite-banner"}`);
+
+      const left = createEl("div");
+      const top = createEl("div");
+      top.style.cssText = "display:flex; align-items:center; gap:0.6rem; margin-bottom:0.35rem; flex-wrap:wrap;";
+      const title = createEl("strong", "", n.pesan);
+      const pill = createEl("span", `status-pill ${n.session_status || ""}`, n.session_status || "terjadwal");
+      top.appendChild(title);
+      top.appendChild(pill);
+
+      const detail = createEl("div");
+      detail.style.cssText = "font-size:0.85rem; color:var(--ink-secondary);";
+      detail.textContent = `Dari: @${n.sender_username} • Jadwal: ${n.waktu_belajar || "-"}`;
+
+      left.appendChild(top);
+      left.appendChild(detail);
+
+      const right = createEl("div");
+      right.style.cssText = "display:flex; gap:0.5rem; flex-wrap:wrap;";
+
+      if (n.session_status === "terjadwal") {
+        const btnAccept = createEl("button", "btn btn-primary", "Terima");
+        btnAccept.type = "button";
+        btnAccept.style.fontSize = "0.85rem";
+        btnAccept.onclick = () => respondInviteFromNotif(n.session_id, n.id, "diterima");
+
+        const btnDecline = createEl("button", "btn btn-ghost", "Tolak");
+        btnDecline.type = "button";
+        btnDecline.style.fontSize = "0.85rem";
+        btnDecline.onclick = () => respondInviteFromNotif(n.session_id, n.id, "ditolak");
+
+        right.appendChild(btnAccept);
+        right.appendChild(btnDecline);
+      }
+
+      if (!n.is_read) {
+        const btnRead = createEl("button", "btn btn-ghost", "Tandai Dibaca");
+        btnRead.type = "button";
+        btnRead.style.fontSize = "0.85rem";
+        btnRead.onclick = () => markNotificationRead(n.id);
+        right.appendChild(btnRead);
+      }
+
+      card.appendChild(left);
+      card.appendChild(right);
+      container.appendChild(card);
+    });
+  }
+
+  function renderSessionsSection(list) {
+    const container = document.getElementById("sessions-container");
+    container.innerHTML = "";
+    if (!list.length) {
+      const card = createEl("div", "iso-card");
+      card.appendChild(createEl("strong", "", "Belum ada sesi belajar."));
+      const p = createEl("p", "", "Cari partner di halaman Cari Partner lalu klik Ajak Belajar.");
+      p.style.cssText = "color:var(--ink-secondary); margin-top:0.35rem;";
+      card.appendChild(p);
+      container.appendChild(card);
+      return;
+    }
+
+    list.forEach((s) => {
+      const card = createEl("div", "iso-card session-card");
+
+      const left = createEl("div");
+      const top = createEl("div");
+      top.style.cssText = "display:flex; align-items:center; gap:0.6rem; margin-bottom:0.35rem;";
+      const h3 = createEl("h3", "", s.mata_kuliah || "Sesi Belajar");
+      h3.style.fontSize = "1.05rem";
+      const pill = createEl("span", `status-pill ${s.status || ""}`, s.status || "terjadwal");
+      top.appendChild(h3);
+      top.appendChild(pill);
+
+      const meta = createEl("div");
+      meta.style.cssText = "font-size:0.88rem; color:var(--ink-secondary);";
+      meta.textContent = `Jadwal: ${s.waktu_belajar || s.jadwal || "-"} • Topik: ${s.topik || "-"} • Peserta: @${s.creator_username || "-"} & @${s.partner_username || "-"}`;
+
+      left.appendChild(top);
+      left.appendChild(meta);
+
+      const right = createEl("div");
+      right.style.cssText = "display:flex; gap:0.5rem; flex-wrap:wrap;";
+      if (s.status === "diterima" || s.status === "terjadwal") {
+        const doneBtn = createEl("button", "btn btn-ghost", "Selesai");
+        doneBtn.type = "button";
+        doneBtn.style.fontSize = "0.85rem";
+        doneBtn.onclick = () => updateSessionStatus(s.id, "selesai");
+        right.appendChild(doneBtn);
+      }
+      const chatLink = createEl("a", "btn btn-warm", "Masuk Chat / Call");
+      chatLink.href = "/chat";
+      chatLink.style.fontSize = "0.85rem";
+      right.appendChild(chatLink);
+
+      card.appendChild(left);
+      card.appendChild(right);
+      container.appendChild(card);
+    });
+  }
+
+  async function loadSessions() {
+    try {
+      const [notifData, sessData] = await Promise.all([
+        apiRequest("/notifications"),
+        apiRequest("/study-sessions"),
+      ]);
+      renderNotificationsSection(notifData.notifications || []);
+      renderSessionsSection(sessData.study_sessions || []);
+    } catch (err) {
+      const container = document.getElementById("sessions-container");
+      container.innerHTML = "";
+      const card = createEl("div", "iso-card");
+      const msg = createEl("strong", "", err.message);
+      msg.style.color = "var(--accent-warm)";
+      card.appendChild(msg);
+      container.appendChild(card);
+    }
+  }
+
+  document.getElementById("btn-read-all-sessions").addEventListener("click", async () => {
+    try {
+      await apiRequest("/notifications/read-all", { method: "PATCH" });
+      await loadSessions();
+      if (typeof fetchNotifications === "function") fetchNotifications();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
 
   loadSessions();
 </script>

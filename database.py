@@ -105,6 +105,21 @@ def init_db():
     """)
 
     cursor.execute("""
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            sender_id INTEGER NOT NULL,
+            session_id INTEGER NOT NULL,
+            pesan TEXT NOT NULL,
+            is_read INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+            FOREIGN KEY (sender_id) REFERENCES users (id) ON DELETE CASCADE,
+            FOREIGN KEY (session_id) REFERENCES study_sessions (id) ON DELETE CASCADE
+        )
+    """)
+
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             sender_id INTEGER NOT NULL,
@@ -421,16 +436,40 @@ def get_progress_summary(user_id):
 # ==========================================
 
 def create_study_session(creator_id, partner_id, mata_kuliah, topik, waktu_belajar):
-    """Membuat jadwal sesi belajar bersama."""
+    """Membuat jadwal sesi belajar bersama sekaligus mengirim notifikasi invite ke partner."""
+    mk = mata_kuliah.strip()
+    tp = topik.strip()
+    wk = waktu_belajar.strip()
+
     conn = get_connection()
     cursor = conn.execute(
         """
         INSERT INTO study_sessions (creator_id, partner_id, mata_kuliah, topik, waktu_belajar)
         VALUES (?, ?, ?, ?, ?)
         """,
-        (creator_id, partner_id, mata_kuliah.strip(), topik.strip(), waktu_belajar.strip()),
+        (creator_id, partner_id, mk, tp, wk),
     )
     sid = cursor.lastrowid
+
+    pengirim = conn.execute(
+        """
+        SELECT COALESCE(p.nama_lengkap, u.username) AS nama
+        FROM users u
+        LEFT JOIN profiles p ON p.user_id = u.id
+        WHERE u.id = ?
+        """,
+        (creator_id,),
+    ).fetchone()
+    nama_pengirim = pengirim["nama"] if pengirim else "Seseorang"
+    pesan = f"{nama_pengirim} mengundang Anda ke sesi belajar {mk} ({tp}) pada {wk}."
+
+    conn.execute(
+        """
+        INSERT INTO notifications (user_id, sender_id, session_id, pesan)
+        VALUES (?, ?, ?, ?)
+        """,
+        (partner_id, creator_id, sid, pesan),
+    )
     conn.commit()
     conn.close()
     return sid
@@ -479,9 +518,98 @@ def update_study_session_status(session_id, user_id, status_baru):
         return False, "Hanya pembuat sesi yang dapat membatalkan sesi."
 
     conn.execute("UPDATE study_sessions SET status = ? WHERE id = ?", (status_clean, session_id))
+    if status_clean in {"diterima", "ditolak"}:
+        conn.execute(
+            "UPDATE notifications SET is_read = 1 WHERE session_id = ? AND user_id = ?",
+            (session_id, user_id),
+        )
     conn.commit()
     conn.close()
     return True, "Status sesi berhasil diperbarui."
+
+
+# ==========================================
+# NOTIFIKASI INVITE SESI BELAJAR
+# ==========================================
+
+def get_user_notifications(user_id, unread_only=False):
+    """Mengambil daftar notifikasi undangan sesi belajar untuk user."""
+    query = """
+        SELECT
+            n.id,
+            n.user_id,
+            n.sender_id,
+            n.session_id,
+            n.pesan,
+            n.is_read,
+            n.created_at,
+            u.username AS sender_username,
+            s.mata_kuliah,
+            s.topik,
+            s.waktu_belajar,
+            s.status AS session_status
+        FROM notifications n
+        JOIN users u ON u.id = n.sender_id
+        JOIN study_sessions s ON s.id = n.session_id
+        WHERE n.user_id = ?
+    """
+    if unread_only:
+        query += " AND n.is_read = 0"
+    query += " ORDER BY n.id DESC"
+
+    conn = get_connection()
+    rows = conn.execute(query, (user_id,)).fetchall()
+    conn.close()
+    return [dict(row) for row in rows]
+
+
+def count_unread_notifications(user_id):
+    """Menghitung jumlah notifikasi yang belum dibaca oleh user."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT COUNT(*) AS total FROM notifications WHERE user_id = ? AND is_read = 0",
+        (user_id,),
+    ).fetchone()
+    conn.close()
+    return row["total"] if row else 0
+
+
+def mark_notification_read(notification_id, user_id):
+    """Menandai satu notifikasi sebagai sudah dibaca dengan validasi kepemilikan."""
+    conn = get_connection()
+    notif = conn.execute(
+        "SELECT id, user_id FROM notifications WHERE id = ?",
+        (notification_id,),
+    ).fetchone()
+    if not notif:
+        conn.close()
+        return False, "Notifikasi tidak ditemukan."
+    if notif["user_id"] != user_id:
+        conn.close()
+        return False, "Anda tidak memiliki akses ke notifikasi ini."
+
+    conn.execute("UPDATE notifications SET is_read = 1 WHERE id = ?", (notification_id,))
+    conn.commit()
+    conn.close()
+    return True, "Notifikasi ditandai sudah dibaca."
+
+
+def mark_all_notifications_read(user_id):
+    """Menandai seluruh notifikasi milik user sebagai sudah dibaca."""
+    conn = get_connection()
+    cursor = conn.execute(
+        "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0",
+        (user_id,),
+    )
+    updated = cursor.rowcount
+    conn.commit()
+    conn.close()
+    return updated
+
+
+# ==========================================
+# PRIVATE CHAT ANTAR MAHASISWA
+# ==========================================
 
 def get_all_other_users(current_user_id):
     """Mengambil daftar semua user lain untuk dipilih di menu chat."""
