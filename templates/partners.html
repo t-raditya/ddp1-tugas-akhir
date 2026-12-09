@@ -122,7 +122,7 @@
 
       container.innerHTML = list.map((p) => {
         const nama = p.nama_lengkap || p.username || "Mahasiswa";
-        const skor = Math.round(p.skor_kecocokan ?? p.score ?? 0);
+        const skor = Math.round(p.total_skor ?? p.skor_kecocokan ?? p.score ?? 0);
         const uid = p.user_id ?? p.id;
         return `
           <div class="iso-card partner-card">
@@ -130,7 +130,7 @@
               <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.5rem; margin-bottom:0.75rem;">
                 <div>
                   <h3 style="font-size:1.1rem;">${nama}</h3>
-                  <small style="color:var(--ink-secondary);">@${p.username || ""}</small>
+                  <small style="color:var(--ink-secondary);">${p.kategori || ""}</small>
                 </div>
                 <span class="match-badge">${skor}% Cocok</span>
               </div>
